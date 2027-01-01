@@ -128,6 +128,12 @@ function Get-Sha256([string]$Path) {
     return (Get-FileHash -Algorithm SHA256 -Path $Path).Hash.ToLowerInvariant()
 }
 
+$DefineBuiltin = if ($PSVersionTable.PSVersion.Major -ge 7) {
+    "-DZEUS_BUILTIN_INCLUDE_DIR=`"/zeus_builtin`""
+} else {
+    "-DZEUS_BUILTIN_INCLUDE_DIR=\`"/zeus_builtin\`""
+}
+
 function Build-Stage0([string]$OptFlag, [string]$TreeDir, [string]$ObjDir, [string]$OutExe) {
     New-Item -ItemType Directory -Force -Path $ObjDir | Out-Null
     $flags = @(
@@ -138,7 +144,7 @@ function Build-Stage0([string]$OptFlag, [string]$TreeDir, [string]$ObjDir, [stri
         "-Wformat=2", "-Wcast-qual", "-Wnull-dereference",
         "-fno-common", "-fstrict-aliasing",
         "-Iinclude", "-Isrc",
-        "-DZEUS_BUILTIN_INCLUDE_DIR=\`"/zeus_builtin\`""
+        $DefineBuiltin
     )
     $objs = [System.Collections.Generic.List[string]]::new()
     Push-Location $TreeDir
@@ -161,7 +167,7 @@ function Build-WithZeus([string]$Compiler, [string]$TreeDir, [string]$ObjDir, [s
     $flags = @(
         "-O2", "-DNDEBUG",
         "-Iinclude", "-Isrc",
-        "-DZEUS_BUILTIN_INCLUDE_DIR=\`"/zeus_builtin\`""
+        $DefineBuiltin
     )
     $objs = [System.Collections.Generic.List[string]]::new()
     Push-Location $TreeDir
@@ -276,7 +282,7 @@ try {
     Build-Archive $LibZeus $libObjs.ToArray()
 
     # libzeus_interp.a
-    $zflags = @("-O2", "-DNDEBUG", "-Iinclude", "-Isrc", "-DZEUS_BUILTIN_INCLUDE_DIR=\`"/zeus_builtin\`"")
+    $zflags = @("-O2", "-DNDEBUG", "-Iinclude", "-Isrc", $DefineBuiltin)
     Push-Location (Join-Path $BootC "tree")
     try {
         $interpExtras = @(
@@ -290,7 +296,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Stage 2 failed compiling $($pair[0]) (-DZEUS_INTERP_ONLY)" }
         }
 
-        $vmFlags = @("-Os", "-DNDEBUG", "-Iinclude", "-Isrc", "-DZEUS_BUILTIN_INCLUDE_DIR=\`"/zeus_builtin\`"")
+        $vmFlags = @("-Os", "-DNDEBUG", "-Iinclude", "-Isrc", $DefineBuiltin)
         $vmStandaloneObj = Join-Path $LibBuildDir "vm_standalone.obj"
         & $Stage2 @vmFlags -DZEUS_VM_ONLY -c "src/interp/interp_vm_standalone.c" -o $vmStandaloneObj
         if ($LASTEXITCODE -ne 0) { throw "Stage 2 failed compiling interp_vm_standalone.c" }

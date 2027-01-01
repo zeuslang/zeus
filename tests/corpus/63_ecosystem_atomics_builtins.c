@@ -38,11 +38,19 @@
 #if !defined(__has_attribute) || !__has_attribute(noinline) || !__has_attribute(__unused__)
 #error "__has_attribute probe failed"
 #endif
-#if !defined(__has_feature) || !__has_feature(c_atomic) || !__has_feature(c_static_assert)
+#if defined(__has_feature)
+#if !__has_feature(c_atomic) || !__has_feature(c_static_assert)
 #error "__has_feature probe failed"
 #endif
-#if !defined(__has_extension) || !__has_extension(c_generic_selections)
+#elif defined(__ZEUS__) || defined(__clang__)
+#error "__has_feature missing"
+#endif
+#if defined(__has_extension)
+#if !__has_extension(c_generic_selections)
 #error "__has_extension probe failed"
+#endif
+#elif defined(__ZEUS__) || defined(__clang__)
+#error "__has_extension missing"
 #endif
 
 /* Compile-time constant evaluation of overflow_p, bitreverse, rotate, parity, clrsb, ffs */

@@ -708,7 +708,7 @@ static bool eval_access_overlaps(const EvalAccess *a, const EvalAccess *b) {
         if (((a->union_mask | b->union_mask) & bit) != 0u || da != db) {
             return true;
         }
-        uint8_t after_mask = (i + 1u < 8u) ? (uint8_t)(0xffu << (i + 1u)) : 0u;
+        uint8_t after_mask = (uint8_t)((i + 1u < 8u) ? (0xffu << (i + 1u)) : 0u);
         if (((a->deref_mask | b->deref_mask) & after_mask) != 0u) {
             return true;
         }

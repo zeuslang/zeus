@@ -2359,7 +2359,7 @@ static ZeusExpr *parse_postfix_on(Parser *p, ZeusExpr *e) {
             ZeusExpr *base = is_arrow ? decay_expr(p, e) : e;
             ZeusType *rec_ty = base->type;
             if (is_arrow) {
-                if (rec_ty->kind != TY_PTR || rec_ty->base == NULL) {
+                if (rec_ty == NULL || rec_ty->kind != TY_PTR || rec_ty->base == NULL) {
                     parse_error(p, loc, "'->' requires pointer to struct or union");
                     break;
                 }

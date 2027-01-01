@@ -87,6 +87,11 @@ $CliSrcs       = Parse-SourceArray $SourcesPath "CLI_SRCS"
 
 $RootFwd = $Root.Replace('\', '/')
 $BuiltinDir = "$RootFwd/include/zeus_builtin"
+$DefineBuiltin = if ($PSVersionTable.PSVersion.Major -ge 7) {
+    "-DZEUS_BUILTIN_INCLUDE_DIR=`"$BuiltinDir`""
+} else {
+    "-DZEUS_BUILTIN_INCLUDE_DIR=\`"$BuiltinDir\`""
+}
 
 $BaseFlags = @(
     "-std=c11",
@@ -97,7 +102,7 @@ $BaseFlags = @(
     "-fno-common", "-fstrict-aliasing",
     "-I$RootFwd/include",
     "-I$RootFwd/src",
-    "-DZEUS_BUILTIN_INCLUDE_DIR=\`"$BuiltinDir\`""
+    $DefineBuiltin
 )
 
 if ($Mode -eq "release") {

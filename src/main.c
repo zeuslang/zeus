@@ -60,10 +60,14 @@ static void cli_resolve_self_exe(const char *argv0, char *out_buf, size_t out_ca
     char tmp[1024];
     uint32_t tsz = (uint32_t)sizeof(tmp);
     if (_NSGetExecutablePath(tmp, &tsz) == 0) {
-        char rp[1024];
-        if (realpath(tmp, rp) != NULL && strlen(rp) < out_cap) {
-            strcpy(out_buf, rp);
-            return;
+        char *rp = realpath(tmp, NULL);
+        if (rp != NULL) {
+            if (strlen(rp) < out_cap) {
+                strcpy(out_buf, rp);
+                free(rp);
+                return;
+            }
+            free(rp);
         }
         if (strlen(tmp) < out_cap) {
             strcpy(out_buf, tmp);
@@ -80,10 +84,14 @@ static void cli_resolve_self_exe(const char *argv0, char *out_buf, size_t out_ca
 #endif
     if (argv0 != NULL && argv0[0] != '\0') {
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__) && !defined(__wasi__)
-        char rp[1024];
-        if (realpath(argv0, rp) != NULL && strlen(rp) < out_cap) {
-            strcpy(out_buf, rp);
-            return;
+        char *rp = realpath(argv0, NULL);
+        if (rp != NULL) {
+            if (strlen(rp) < out_cap) {
+                strcpy(out_buf, rp);
+                free(rp);
+                return;
+            }
+            free(rp);
         }
 #endif
         (void)snprintf(out_buf, out_cap, "%s", argv0);
