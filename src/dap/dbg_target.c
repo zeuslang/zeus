@@ -1723,6 +1723,13 @@ static uint64_t x86_wp_len_bits(size_t sz) {
 #endif
 
 #if defined(__linux__)
+#if defined(__x86_64__)
+static inline uintptr_t x86_dr_off(unsigned idx) {
+    return (uintptr_t)(offsetof(struct user, u_debugreg) +
+                       (size_t)idx * sizeof(((struct user *)0)->u_debugreg[0]));
+}
+#endif
+
 static void pt_apply_hw_wps_to_tid(DbgTarget *t, pid_t tid) {
 #if defined(__aarch64__) && defined(NT_ARM_HW_WATCH)
     struct user_hwdebug_state hw;
@@ -1752,27 +1759,24 @@ static void pt_apply_hw_wps_to_tid(DbgTarget *t, pid_t tid) {
     (void)ptrace(PTRACE_SETREGSET, tid, (void *)(uintptr_t)NT_ARM_HW_WATCH, &iov);
 #elif defined(__x86_64__)
     uint64_t dr7 = 0u;
-    size_t dr_base = offsetof(struct user, u_debugreg);
-    size_t dr_stride = sizeof(((struct user *)0)->u_debugreg[0]);
     for (unsigned i = 0u; i < 4u; i++) {
-        size_t dr_off = dr_base + (size_t)i * dr_stride;
         if (t->wps[i].active) {
             (void)ptrace(PTRACE_POKEUSER, tid,
-                         (void *)(uintptr_t)dr_off,
+                         (void *)x86_dr_off(i),
                          (void *)(uintptr_t)t->wps[i].addr);
             unsigned shift = 16u + i * 4u;
             uint64_t cfg = 1ULL | (x86_wp_len_bits(t->wps[i].size) << 2);
             dr7 |= (cfg << shift) | (1ULL << (i * 2u));
         } else {
             (void)ptrace(PTRACE_POKEUSER, tid,
-                         (void *)(uintptr_t)dr_off, NULL);
+                         (void *)x86_dr_off(i), NULL);
         }
     }
     (void)ptrace(PTRACE_POKEUSER, tid,
-                 (void *)(uintptr_t)(dr_base + 7u * dr_stride),
+                 (void *)x86_dr_off(7u),
                  (void *)(uintptr_t)dr7);
     (void)ptrace(PTRACE_POKEUSER, tid,
-                 (void *)(uintptr_t)(dr_base + 6u * dr_stride), NULL);
+                 (void *)x86_dr_off(6u), NULL);
 #else
     (void)t; (void)tid;
 #endif
@@ -1833,13 +1837,13 @@ bool dbg_target_set_hw_wp(DbgTarget *t, uint64_t addr, size_t size) {
         size_t sz = (size == 1u || size == 2u || size == 4u || size == 8u) ? size : 4u;
         errno = 0;
         long dr7_l = ptrace(PTRACE_PEEKUSER, (pid_t)t->pid,
-                            (void *)(uintptr_t)offsetof(struct user, u_debugreg[7]), NULL);
+                            (void *)x86_dr_off(7u), NULL);
         if (dr7_l == -1 && errno != 0) { return false; }
         uint64_t dr7 = (uint64_t)dr7_l;
         for (unsigned i = 0u; i < 4u; i++) {
             if (!t->wps[i].active && (dr7 & (1ULL << (i * 2u))) == 0u) {
                 if (ptrace(PTRACE_POKEUSER, (pid_t)t->pid,
-                           (void *)(uintptr_t)offsetof(struct user, u_debugreg[i]),
+                           (void *)x86_dr_off(i),
                            (void *)(uintptr_t)addr) != 0) {
                     return false;
                 }
@@ -1849,12 +1853,12 @@ bool dbg_target_set_hw_wp(DbgTarget *t, uint64_t addr, size_t size) {
                 dr7 |= (cfg << shift);
                 dr7 |= (1ULL << (i * 2u)); /* local enable L0..L3 */
                 if (ptrace(PTRACE_POKEUSER, (pid_t)t->pid,
-                           (void *)(uintptr_t)offsetof(struct user, u_debugreg[7]),
+                           (void *)x86_dr_off(7u),
                            (void *)(uintptr_t)dr7) != 0) {
                     return false;
                 }
                 (void)ptrace(PTRACE_POKEUSER, (pid_t)t->pid,
-                             (void *)(uintptr_t)offsetof(struct user, u_debugreg[6]), NULL);
+                             (void *)x86_dr_off(6u), NULL);
                 t->wps[i].addr = addr;
                 t->wps[i].size = sz;
                 t->wps[i].active = true;
@@ -1970,7 +1974,7 @@ bool dbg_target_clear_hw_wp(DbgTarget *t, uint64_t addr, size_t size) {
         (void)size;
         errno = 0;
         long dr7_l = ptrace(PTRACE_PEEKUSER, (pid_t)t->pid,
-                            (void *)(uintptr_t)offsetof(struct user, u_debugreg[7]), NULL);
+                            (void *)x86_dr_off(7u), NULL);
         if (dr7_l == -1 && errno != 0) { return false; }
         uint64_t dr7 = (uint64_t)dr7_l;
         for (unsigned i = 0u; i < 4u; i++) {
@@ -1979,9 +1983,9 @@ bool dbg_target_clear_hw_wp(DbgTarget *t, uint64_t addr, size_t size) {
                 dr7 &= ~(1ULL << (i * 2u));
                 dr7 &= ~(0xfULL << shift);
                 (void)ptrace(PTRACE_POKEUSER, (pid_t)t->pid,
-                             (void *)(uintptr_t)offsetof(struct user, u_debugreg[i]), NULL);
+                             (void *)x86_dr_off(i), NULL);
                 (void)ptrace(PTRACE_POKEUSER, (pid_t)t->pid,
-                             (void *)(uintptr_t)offsetof(struct user, u_debugreg[7]),
+                             (void *)x86_dr_off(7u),
                              (void *)(uintptr_t)dr7);
                 t->wps[i].active = false;
                 if (t->last_hit_wp == (int)i) { t->last_hit_wp = -1; }
@@ -2352,7 +2356,7 @@ bool dbg_target_continue(DbgTarget *t, DbgStopInfo *out_stop) {
 #if defined(__x86_64__)
                     errno = 0;
                     long dr6_l = ptrace(PTRACE_PEEKUSER, wpid,
-                                        (void *)(uintptr_t)offsetof(struct user, u_debugreg[6]), NULL);
+                                        (void *)x86_dr_off(6u), NULL);
                     if (errno == 0 && (dr6_l & 0xfL) != 0) {
                         is_wp = true;
                         for (unsigned wi = 0u; wi < 4u; wi++) {
@@ -2360,13 +2364,13 @@ bool dbg_target_continue(DbgTarget *t, DbgStopInfo *out_stop) {
                                 wp_addr = t->wps[wi].active
                                               ? t->wps[wi].addr
                                               : (uint64_t)ptrace(PTRACE_PEEKUSER, wpid,
-                                                                 (void *)(uintptr_t)offsetof(struct user, u_debugreg[wi]),
+                                                                 (void *)x86_dr_off(wi),
                                                                  NULL);
                                 break;
                             }
                         }
                         (void)ptrace(PTRACE_POKEUSER, wpid,
-                                     (void *)(uintptr_t)offsetof(struct user, u_debugreg[6]), NULL);
+                                     (void *)x86_dr_off(6u), NULL);
                     }
 #endif
                     if (is_wp) {

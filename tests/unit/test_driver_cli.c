@@ -969,7 +969,7 @@ static void test_m1_driver_gems(const char *dir) {
 
 static void test_visibility_exports_and_toolchain_gems(const char *dir) {
     const char *zeus = "./build/zeus";
-    char gdir[512];
+    char gdir[256];
     (void)snprintf(gdir, sizeof(gdir), "%s/vis_gems", dir);
     (void)MKDIR_ONE(gdir);
     char cmd[2048];

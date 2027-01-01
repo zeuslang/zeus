@@ -296,6 +296,30 @@ static inline unsigned char _InterlockedCompareExchange128(
     return ok ? 1u : 0u;
 }
 
+/* x86_64 Windows WinNT string-store and GS-segment helpers (for <winnt.h>) */
+#if defined(__x86_64__) || defined(_M_AMD64) || defined(_M_X64)
+static inline void __stosb(unsigned char *dst, unsigned char val, size_t count) {
+    volatile unsigned char *p = dst;
+    for (size_t i = 0u; i < count; i++) { p[i] = val; }
+}
+static inline void __stosw(unsigned short *dst, unsigned short val, size_t count) {
+    volatile unsigned short *p = dst;
+    for (size_t i = 0u; i < count; i++) { p[i] = val; }
+}
+static inline void __stosd(unsigned long *dst, unsigned long val, size_t count) {
+    volatile unsigned long *p = dst;
+    for (size_t i = 0u; i < count; i++) { p[i] = val; }
+}
+static inline void __stosq(unsigned long long *dst, unsigned long long val, size_t count) {
+    volatile unsigned long long *p = dst;
+    for (size_t i = 0u; i < count; i++) { p[i] = val; }
+}
+static inline unsigned char __readgsbyte(unsigned long offset) { (void)offset; return 0u; }
+static inline unsigned short __readgsword(unsigned long offset) { (void)offset; return 0u; }
+static inline unsigned long __readgsdword(unsigned long offset) { (void)offset; return 0ul; }
+static inline unsigned long long __readgsqword(unsigned long offset) { (void)offset; return 0ull; }
+#endif
+
 #ifdef __cplusplus
 }
 #endif

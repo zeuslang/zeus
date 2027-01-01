@@ -105,7 +105,9 @@ $passed = 0
 foreach ($f in $corpus) {
     $base = $f.BaseName
     $refExe = Join-Path $OutDir "diff/${base}_clang.exe"
-    & $CcBin -std=c11 -w -mno-ms-bitfields -ffp-contract=off -O1 $f.FullName -o $refExe
+    $refExtra = @()
+    if ($base -eq "54_packed_attr") { $refExtra = @("-mno-ms-bitfields") }
+    & $CcBin -std=c11 -w @refExtra -ffp-contract=off -O1 $f.FullName -o $refExe
     if ($LASTEXITCODE -ne 0) { throw "clang failed on $base" }
     $refOut = (& $refExe) -join "`n"
 
