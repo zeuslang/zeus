@@ -1397,6 +1397,10 @@ static void register_compiler_builtins(Parser *p) {
         {"__builtin___clear_cache", p->ty_void, NULL, false},
         {"__builtin_wasm_memory_atomic_wait32", p->ty_int, NULL, false},
         {"__builtin_wasm_memory_atomic_notify", p->ty_uint, NULL, false},
+        {"__builtin_wasm_memory_size", get_size_t_type(p), p->ty_int, false},
+        {"__builtin_wasm_memory_grow", get_size_t_type(p), NULL, false},
+        {"__builtin_wasm_memory_copy", p->ty_void, NULL, false},
+        {"__builtin_wasm_memory_fill", p->ty_void, NULL, false},
     };
     for (size_t i = 0u; i < ZEUS_ARRAY_LEN(builtins); i++) {
         if (strncmp(builtins[i].name, "_OSSwapInt", 10u) == 0 &&
@@ -1425,6 +1429,26 @@ static void register_compiler_builtins(Parser *p) {
             fty->param_types[0] = make_ptr_type(p, p->ty_int);
             fty->param_types[1] = p->ty_uint;
             fty->param_count = 2u;
+        } else if (strcmp(builtins[i].name, "__builtin_wasm_memory_grow") == 0) {
+            fty->param_types = ZEUS_ARENA_NEW_ARRAY(arena, ZeusType *, 2u);
+            fty->param_types[0] = p->ty_int;
+            fty->param_types[1] = get_size_t_type(p);
+            fty->param_count = 2u;
+        } else if (strcmp(builtins[i].name, "__builtin_wasm_memory_copy") == 0) {
+            ZeusType *cvoid = ZEUS_ARENA_NEW(arena, ZeusType);
+            *cvoid = *p->ty_void;
+            cvoid->is_const = true;
+            fty->param_types = ZEUS_ARENA_NEW_ARRAY(arena, ZeusType *, 3u);
+            fty->param_types[0] = make_ptr_type(p, p->ty_void);
+            fty->param_types[1] = make_ptr_type(p, cvoid);
+            fty->param_types[2] = get_size_t_type(p);
+            fty->param_count = 3u;
+        } else if (strcmp(builtins[i].name, "__builtin_wasm_memory_fill") == 0) {
+            fty->param_types = ZEUS_ARENA_NEW_ARRAY(arena, ZeusType *, 3u);
+            fty->param_types[0] = make_ptr_type(p, p->ty_void);
+            fty->param_types[1] = p->ty_int;
+            fty->param_types[2] = get_size_t_type(p);
+            fty->param_count = 3u;
         } else if (strcmp(builtins[i].name, "__builtin_copysign") == 0 ||
                    strcmp(builtins[i].name, "__builtin_copysignf") == 0 ||
                    strcmp(builtins[i].name, "__builtin_copysignl") == 0 ||

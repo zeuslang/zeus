@@ -1961,7 +1961,7 @@ int main(int argc, char **argv) {
             (void)zeus_set_opt_level(ctx, ZEUS_OPT_O1);
             continue;
         }
-        if (strcmp(arg, "-O2") == 0 || strcmp(arg, "-O3") == 0) {
+        if (strcmp(arg, "-O2") == 0 || strcmp(arg, "-O3") == 0 || strcmp(arg, "-Ofast") == 0) {
             (void)zeus_set_opt_level(ctx, ZEUS_OPT_O2);
             continue;
         }
@@ -2176,6 +2176,12 @@ int main(int argc, char **argv) {
         if (strcmp(arg, "-nostdinc") == 0) {
             no_stdinc = true;
             (void)cli_strvec_push(&cfg.asm_flags, "-nostdinc");
+            continue;
+        }
+        if (strcmp(arg, "-nostdlib") == 0 || strcmp(arg, "--no-standard-libraries") == 0 ||
+            strcmp(arg, "-nodefaultlibs") == 0 || strcmp(arg, "-nostartfiles") == 0) {
+            ld_flags[ld_flag_count++] =
+                (strcmp(arg, "--no-standard-libraries") == 0) ? "-nostdlib" : arg;
             continue;
         }
         if (strcmp(arg, "-shared") == 0 || strcmp(arg, "-dynamiclib") == 0 ||

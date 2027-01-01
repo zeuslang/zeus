@@ -2207,15 +2207,11 @@ static bool emit_wasm_inst(const WasmFnGen *g, uint32_t cur_bb, uint32_t id) {
             bool sf64 = (g->fn->insts[ins->a].type == IR_F64);
             bool is_s = (ins->op == IR_FPTOSI);
             if (!emit_get_val(g, ins->a)) { return false; }
-            uint8_t op = 0u;
-            if (ty == IR_I64) {
-                op = sf64 ? (is_s ? WASM_OP_I64_TRUNC_F64_S : WASM_OP_I64_TRUNC_F64_U)
-                          : (is_s ? WASM_OP_I64_TRUNC_F32_S : WASM_OP_I64_TRUNC_F32_U);
-            } else {
-                op = sf64 ? (is_s ? WASM_OP_I32_TRUNC_F64_S : WASM_OP_I32_TRUNC_F64_U)
-                          : (is_s ? WASM_OP_I32_TRUNC_F32_S : WASM_OP_I32_TRUNC_F32_U);
-            }
-            return emit_op(b, op) && emit_local_set(b, g->val_local[id]);
+            /* Use WebAssembly 2.0 saturating trunc_sat (0xFC 0x00..0x07) to match
+             * Clang/LLVM WASM and native ARM64 fcvtzs/fcvtzu without trapping on Inf/NaN. */
+            uint32_t subop = (ty == IR_I64 ? 4u : 0u) + (sf64 ? 2u : 0u) + (is_s ? 0u : 1u);
+            return zeus_buf_push_u8(b, 0xfcu) && push_uleb(b, subop) &&
+                   emit_local_set(b, g->val_local[id]);
         }
 
         case IR_CAS: {
@@ -4431,6 +4427,20 @@ bool zeus_wasm_codegen(const ZeusIrModule *mod, ZeusDiagList *diags, ZeusObjImag
     }
     if (wm.mem_pages < (wm.use_threads ? 8u : 2u)) { wm.mem_pages = wm.use_threads ? 8u : 2u; }
 
+    /* Standard WebAssembly linker symbols for freestanding linear-memory allocators */
+    {
+        uint64_t dummy = 0u;
+        if (!find_data_sym(&wm, "__global_base", &dummy)) {
+            if (!add_data_sym(&wm, "__global_base", (uint64_t)WASM_DATA_BASE)) { goto cleanup; }
+        }
+        if (!find_data_sym(&wm, "__data_end", &dummy)) {
+            if (!add_data_sym(&wm, "__data_end", wm.data_end)) { goto cleanup; }
+        }
+        if (!find_data_sym(&wm, "__heap_base", &dummy)) {
+            if (!add_data_sym(&wm, "__heap_base", wm.stack_top)) { goto cleanup; }
+        }
+    }
+
     /* 2. Collect imports (undefined functions actually called) & defined functions */
     uint32_t n_def = 0u;
     uint32_t n_imp = 0u;
@@ -4932,8 +4942,12 @@ bool zeus_wasm_codegen(const ZeusIrModule *mod, ZeusDiagList *diags, ZeusObjImag
         }
     }
 
-    /* Global section: global 0 = $__stack_pointer = stack_top [+ global 1 = $__cabi_heap_ptr] */
-    if (!push_uleb(&sec_glob, synth_cabi_realloc ? 2u : 1u) ||
+    /* Global section: global 0 = $__stack_pointer = stack_top
+     * [+ global 1 = $__cabi_heap_ptr when synth_cabi_realloc]
+     * + immutable global $__heap_base = stack_top */
+    uint32_t heap_base_glob_idx = synth_cabi_realloc ? 2u : 1u;
+    uint32_t n_globs = heap_base_glob_idx + 1u;
+    if (!push_uleb(&sec_glob, n_globs) ||
         !zeus_buf_push_u8(&sec_glob, wm.ptr_vt) ||
         !zeus_buf_push_u8(&sec_glob, 0x01u) || /* mutable */
         !emit_ptr_const(&sec_glob, wm.is64, wm.stack_top) ||
@@ -4948,8 +4962,14 @@ bool zeus_wasm_codegen(const ZeusIrModule *mod, ZeusDiagList *diags, ZeusObjImag
             goto cleanup;
         }
     }
+    if (!zeus_buf_push_u8(&sec_glob, wm.ptr_vt) ||
+        !zeus_buf_push_u8(&sec_glob, 0x00u) || /* immutable */
+        !emit_ptr_const(&sec_glob, wm.is64, wm.stack_top) ||
+        !emit_op(&sec_glob, WASM_OP_END)) {
+        goto cleanup;
+    }
 
-    /* Export section: "memory" [+ "__stack_pointer" in threads mode] + exported/non-static defined funcs.
+    /* Export section: "memory" [+ "__stack_pointer" in threads mode] [+ "__heap_base"] + defined funcs.
      * Validate UTF-8 and reject duplicate export names so we never emit spec-invalid .wasm binaries! */
     for (uint32_t i = 0u; i < n_imp; i++) {
         if (!wasm_valid_utf8(wm.funcs[i].import_mod) || !wasm_valid_utf8(wm.funcs[i].import_name)) {
@@ -4957,7 +4977,13 @@ bool zeus_wasm_codegen(const ZeusIrModule *mod, ZeusDiagList *diags, ZeusObjImag
             goto cleanup;
         }
     }
-    uint32_t n_exp = wm.use_threads ? 2u : 1u;
+    bool export_heap_base = true;
+    for (uint32_t i = n_imp; i < wm.func_count; i++) {
+        if (wm.funcs[i].is_static && wm.funcs[i].export_name == NULL) { continue; }
+        const char *ename = wm.funcs[i].export_name != NULL ? wm.funcs[i].export_name : wm.funcs[i].name;
+        if (strcmp(ename, "__heap_base") == 0) { export_heap_base = false; }
+    }
+    uint32_t n_exp = 1u + (wm.use_threads ? 1u : 0u) + (export_heap_base ? 1u : 0u);
     for (uint32_t i = n_imp; i < wm.func_count; i++) {
         if (!wm.funcs[i].is_static || wm.funcs[i].export_name != NULL) { n_exp++; }
     }
@@ -4967,6 +4993,7 @@ bool zeus_wasm_codegen(const ZeusIrModule *mod, ZeusDiagList *diags, ZeusObjImag
         uint32_t seen_cnt = 0u;
         seen_exp[seen_cnt++] = "memory";
         if (wm.use_threads) { seen_exp[seen_cnt++] = "__stack_pointer"; }
+        if (export_heap_base) { seen_exp[seen_cnt++] = "__heap_base"; }
         for (uint32_t i = n_imp; i < wm.func_count; i++) {
             if (wm.funcs[i].is_static && wm.funcs[i].export_name == NULL) { continue; }
             const char *ename = wm.funcs[i].export_name != NULL ? wm.funcs[i].export_name : wm.funcs[i].name;
@@ -4998,6 +5025,13 @@ bool zeus_wasm_codegen(const ZeusIrModule *mod, ZeusDiagList *diags, ZeusObjImag
         if (!push_wasm_str(&sec_exp, "__stack_pointer") ||
             !zeus_buf_push_u8(&sec_exp, 0x03u) || /* global export */
             !push_uleb(&sec_exp, 0u)) {
+            goto cleanup;
+        }
+    }
+    if (export_heap_base) {
+        if (!push_wasm_str(&sec_exp, "__heap_base") ||
+            !zeus_buf_push_u8(&sec_exp, 0x03u) || /* global export */
+            !push_uleb(&sec_exp, heap_base_glob_idx)) {
             goto cleanup;
         }
     }
