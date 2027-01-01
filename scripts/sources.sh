@@ -1,0 +1,188 @@
+# Canonical single source-of-truth manifest for ZEUS.
+# Sourced by scripts/build.sh, scripts/bootstrap.sh, scripts/fuzz-libfuzzer.sh,
+# scripts/bench.sh, scripts/test-win.sh, and scripts/test-oss-win.ps1.
+# Keep array syntax plain (`NAME=( ... )`, one path per line) so bash, Python,
+# and PowerShell consumers all parse it cleanly.
+
+LIB_SRCS=(
+    src/core/arena.c
+    src/core/intern.c
+    src/core/buf.c
+    src/core/os.c
+    src/core/diag.c
+    src/core/target.c
+    src/frontend/lexer.c
+    src/frontend/cpp.c
+    src/frontend/cpp_macro.c
+    src/frontend/cpp_eval.c
+    src/frontend/const_eval.c
+    src/frontend/parser.c
+    src/frontend/parser_safec.c
+    src/frontend/parser_type.c
+    src/frontend/parser_expr.c
+    src/frontend/parser_stmt.c
+    src/safec/sc_diag.c
+    src/safec/sc_types.c
+    src/safec/sc_cfg.c
+    src/safec/sc_subset.c
+    src/safec/sc_summary.c
+    src/safec/sc_init_null.c
+    src/safec/sc_ownership.c
+    src/safec/sc_bounds_static.c
+    src/safec/sc_tags.c
+    src/safec/sc_contract.c
+    src/safec/sc_threads.c
+    src/safec/sc_atomics.c
+    src/safec/sc_driver.c
+    src/ir/ir_build.c
+    src/ir/ir_build_abi.c
+    src/ir/ir_build_safec.c
+    src/ir/ir_verify.c
+    src/ir/ir_dump.c
+    src/ir/ir_bc.c
+    src/opt/opt_cfg.c
+    src/opt/opt_thread.c
+    src/opt/opt_ssa.c
+    src/opt/opt_constfold.c
+    src/opt/opt_sink.c
+    src/opt/opt_loop.c
+    src/opt/opt_unroll.c
+    src/opt/opt_inline.c
+    src/opt/opt_vec.c
+    src/opt/opt_split.c
+    src/opt/opt_driver.c
+    src/emit/obj.c
+    src/emit/dwarf.c
+    src/emit/macho.c
+    src/emit/elf.c
+    src/emit/coff.c
+    src/link/macho_link.c
+    src/link/elf_link.c
+    src/link/ld_script.c
+    src/link/pe_link.c
+    src/link/def_import.c
+    src/link/sysroot.c
+    src/link/lto.c
+    src/link/ar.c
+    src/backend/regalloc.c
+    src/backend/arm64/arm64_enc.c
+    src/backend/arm64/arm64_abi.c
+    src/backend/arm64/arm64_peep.c
+    src/backend/arm64/arm64_isel.c
+    src/backend/arm64/arm64_branch.c
+    src/backend/arm64/arm64_o0.c
+    src/backend/arm64/arm64_codegen.c
+    src/backend/wasm/wasm_codegen.c
+    src/backend/wasm/wasm_wit.c
+    src/backend/wasm/wasm_component.c
+    src/backend/x86_64/x86_64_enc.c
+    src/backend/x86_64/x86_64_abi.c
+    src/backend/x86_64/x86_64_peep.c
+    src/backend/x86_64/x86_64_isel.c
+    src/backend/x86_64/x86_64_simd.c
+    src/backend/x86_64/x86_64_branch.c
+    src/backend/x86_64/x86_64_codegen.c
+    src/backend/riscv64/rv64_enc.c
+    src/backend/riscv64/rv64_codegen.c
+    src/jit/jit.c
+    src/interp/interp_lower.c
+    src/interp/interp_vm.c
+    src/interp/interp_ffi.c
+    src/interp/interp_migrate.c
+    src/interp/interp_zbc.c
+    src/interp/interp_snapshot.c
+    src/interp/interp_program.c
+    src/api/zeus.c
+    src/repl/repl_engine.c
+    src/repl/repl_pretty.c
+    src/repl/repl_magic.c
+    src/repl/repl_highlight.c
+    src/repl/repl_complete.c
+)
+
+# Interpreter-only static library slice (core + frontend + safec + ir + opt + interp; zero backend/emit/link/jit)
+INTERP_LIB_SRCS=(
+    src/core/arena.c
+    src/core/intern.c
+    src/core/buf.c
+    src/core/os.c
+    src/core/diag.c
+    src/core/target.c
+    src/frontend/lexer.c
+    src/frontend/cpp.c
+    src/frontend/cpp_macro.c
+    src/frontend/cpp_eval.c
+    src/frontend/const_eval.c
+    src/frontend/parser.c
+    src/frontend/parser_safec.c
+    src/frontend/parser_type.c
+    src/frontend/parser_expr.c
+    src/frontend/parser_stmt.c
+    src/safec/sc_diag.c
+    src/safec/sc_types.c
+    src/safec/sc_cfg.c
+    src/safec/sc_subset.c
+    src/safec/sc_summary.c
+    src/safec/sc_init_null.c
+    src/safec/sc_ownership.c
+    src/safec/sc_bounds_static.c
+    src/safec/sc_tags.c
+    src/safec/sc_contract.c
+    src/safec/sc_threads.c
+    src/safec/sc_atomics.c
+    src/safec/sc_driver.c
+    src/ir/ir_build.c
+    src/ir/ir_build_abi.c
+    src/ir/ir_build_safec.c
+    src/ir/ir_verify.c
+    src/ir/ir_dump.c
+    src/opt/opt_cfg.c
+    src/opt/opt_thread.c
+    src/opt/opt_ssa.c
+    src/opt/opt_constfold.c
+    src/opt/opt_sink.c
+    src/opt/opt_loop.c
+    src/opt/opt_unroll.c
+    src/opt/opt_inline.c
+    src/opt/opt_vec.c
+    src/opt/opt_split.c
+    src/opt/opt_driver.c
+    src/interp/interp_lower.c
+    src/interp/interp_vm.c
+    src/interp/interp_ffi.c
+    src/interp/interp_migrate.c
+    src/interp/interp_zbc.c
+    src/interp/interp_snapshot.c
+    src/interp/interp_program.c
+    src/repl/repl_pretty.c
+    src/repl/repl_highlight.c
+    src/repl/repl_complete.c
+)
+
+# Ultra-tiny VM-only static archive (< 250 KiB; zero compiler/IR/opt/backends/JIT/REPL)
+VM_LIB_SRCS=(
+    src/core/arena.c
+    src/core/buf.c
+    src/core/os.c
+    src/core/diag.c
+    src/core/target.c
+    src/interp/interp_vm.c
+    src/interp/interp_ffi.c
+    src/interp/interp_zbc.c
+    src/interp/interp_snapshot.c
+    src/interp/interp_program.c
+)
+
+CLI_SRCS=(
+    src/repl/repl_history.c
+    src/repl/repl_tui.c
+    src/lsp/lsp_json.c
+    src/lsp/lsp_index.c
+    src/lsp/lsp_server.c
+    src/dap/dap_server.c
+    src/dap/dbg_dwarf.c
+    src/dap/dbg_target.c
+    src/dap/debug_native.c
+    src/dap/debug_cli.c
+    src/main.c
+)

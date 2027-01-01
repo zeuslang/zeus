@@ -1,0 +1,4 @@
+module CZeus [system] {
+    header "zeus.h"
+    export *
+}

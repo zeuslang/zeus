@@ -1,0 +1,13 @@
+[package]
+name = "zeus"
+version = "0.1.0"
+edition = "2021"
+homepage = "https://zeuslang.org"
+repository = "https://github.com/zeuslang/zeus"
+description = "Zero-dependency Rust FFI & safe RAII wrapper for Zeus embeddable C11/Safe C runtime (libzeus_interp / libzeus_vm)"
+
+[features]
+default = []
+vm-only = []
+
+[dependencies]

@@ -1,0 +1,25 @@
+package zeus:calc@0.1.0;
+
+world calculator {
+    record point {
+        x: s32,
+        y: s32,
+    }
+
+    enum op {
+        add,
+        sub,
+        mul,
+    }
+
+    flags perm {
+        read,
+        write,
+        exec,
+    }
+
+    export compute: func(a: s32, b: s32, kind: op) -> s32;
+    export has-write: func(p: perm) -> bool;
+    export greet: func(name: string) -> string;
+    export sum-points: func(pts: list<point>) -> point;
+}

@@ -1,0 +1,108 @@
+.TH ZEUS 1 "2026" "Zeus 1.0.0" "User Commands"
+.SH NAME
+zeus \- fast, optimizing, embeddable ISO C11 compiler, linker, and in-process JIT
+.SH SYNOPSIS
+.B zeus
+[\fIoptions\fR] \fIfile\fR...
+.br
+.B zeus \-\-ar
+\fBrcs\fR \fIarchive.a\fR \fIobject.o\fR...
+.SH DESCRIPTION
+.B zeus
+is a zero-dependency strict ISO C11 compiler, direct native machine-code emitter,
+built-in Mach-O/ELF/PE linker, static archiver, and in-process W^X JIT engine.
+It compiles C11 source directly to native machine code without invoking an external
+assembler and ships as both the \fBzeus\fR CLI driver and the embeddable \fBlibzeus\fR
+static library (with zero mutable global state).
+.SH OPTIONS
+.SS Compilation Modes
+.TP
+.B \-c
+Compile and assemble to an object file without linking.
+.TP
+.B \-S
+Emit textual assembly/IR listing instead of linking.
+.TP
+.B \-E
+Run the C11 preprocessor only and write preprocessed output to stdout or \fB\-o\fR.
+.TP
+.B \-run
+Compile and execute \fBmain()\fR immediately in-process via the W^X JIT engine.
+.TP
+.B \-o \fIfile\fR
+Write output to \fIfile\fR.
+.TP
+.B \-shared\fR, \fB\-dynamiclib
+Emit a shared library (\fB.dylib\fR on macOS, \fB.so\fR on Linux, \fB.dll\fR + import \fB.lib\fR on Windows).
+.TP
+.B \-\-ar \fIflags archive.a obj.o...\fR
+Create a static archive (\fB.a\fR) with a BSD/GNU symbol index using Zeus's built-in archiver.
+.SS Optimization & Code Generation
+.TP
+.B \-O0
+Fast single-pass streaming compilation (default for sub-millisecond compiles).
+.TP
+.B \-O1
+Enable SSA mem2reg, constant folding, GVN/CSE, DCE, and linear-scan register allocation.
+.TP
+.B \-O2
+Enable full optimizing pipeline: SROA, jump threading, inlining, recursive self-inlining,
+tail-recursion elimination, triangle/diamond if-conversion, LICM, loop rotation,
+128-bit auto-vectorization (ARM64 NEON, x86_64 SSE2/SSE4.1, WASM32 SIMD128),
+SLP vectorization, cold-block outlining, and hot/cold register allocation.
+.TP
+.B \-g
+Emit DWARF4 debug info (line tables, subprograms, local/parameter variable locations, and type DIEs).
+.TP
+.B \-\-target=\fItriple\fR
+Cross-compile for \fBarm64-darwin\fR, \fBarm64-linux\fR, \fBarm64-windows\fR,
+\fBx86_64-darwin\fR, \fBx86_64-linux\fR, \fBx86_64-windows\fR, or \fBwasm32\fR.
+.TP
+.B \-\-wasm-threads\fR, \fB\-pthread
+Enable WebAssembly shared linear memory and \fB0xFE\fR atomic instructions on \fBwasm32\fR.
+.TP
+.B \-\-wasm-simd\fR, \fB\-msimd128
+Enable WebAssembly \fB0xFD\fR SIMD128 code generation.
+.SS Preprocessor & Dependency Generation
+.TP
+.B \-I\fIdir\fR, \fB\-isystem \fIdir\fR
+Add user or system header search path.
+.TP
+.B \-D\fIname\fR[=\fIval\fR], \fB\-U\fIname\fR
+Define or undefine a preprocessor macro.
+.TP
+.B \-M\fR, \fB\-MM\fR, \fB\-MD\fR, \fB\-MMD\fR, \fB\-MF \fIfile\fR, \fB\-MT \fItarget\fR, \fB\-MQ \fItarget\fR, \fB\-MP\fR
+Generate Make/Ninja-compatible header dependency (\fB.d\fR) files.
+.SS Diagnostics & Warnings
+.TP
+.B \-Wall\fR, \fB\-Wextra\fR, \fB\-Werror\fR, \fB\-Wno-error\fR, \fB\-w\fR
+Enable warning groups, treat warnings as errors, or suppress warnings.
+.TP
+.B \-Wunused-variable\fR, \fB\-Wunused-parameter\fR, \fB\-Wuninitialized\fR, \fB\-Wshadow\fR, \fB\-Wformat\fR, \fB\-Wreturn-type\fR, \fB\-Wsign-compare\fR, \fB\-Wconversion\fR
+Fine-grained warning toggles (each supports \fB\-Wno-\fIflag\fR).
+.TP
+.B \-fcolor-diagnostics\fR, \fB\-fno-color-diagnostics\fR
+Force or disable ANSI colorized caret diagnostics and macro backtraces.
+.SS Linker Options
+.TP
+.B \-L\fIdir\fR, \fB\-l\fIname\fR, \fB\-Wl,\fIopt\fR
+Add library search paths, link libraries, or pass linker flags (\fB\-rpath\fR, \fB\-\-gc-sections\fR, \fB\-soname\fR).
+.TP
+.B \-install_name \fIname\fR, \fB\-rpath \fIpath\fR, \fB\-framework \fIname\fR
+Mach-O dynamic library install name, runtime search path, and Apple framework linking (including \fB.tbd\fR stubs).
+.SS Compiler Observability
+.TP
+.B \-\-dump-tokens\fR, \fB\-\-dump-ast\fR, \fB\-\-dump-ir\fR, \fB\-\-dump-ir-opt\fR, \fB\-\-verify-ir\fR
+Inspect compiler pipeline stages and run the SSA IR verifier after every pass.
+.SH EMBEDDING (LIBZEUS)
+Compile and link against \fBlibzeus\fR using \fBpkg-config\fR:
+.PP
+.nf
+    cc app.c $(pkg-config --cflags --libs libzeus) -o app
+.fi
+.PP
+See \fB<zeus.h>\fR for the full thread-safe, zero-global-state C11 embedding API.
+.SH STANDARDS
+Conforms to ISO/IEC 9899:2011 (ISO C11, \fB__STDC_VERSION__=201112L\fR) with full
+\fB_Atomic\fR (1B/2B/4B/8B/16B lock-free + arbitrary-size striped spinlock) and
+\fB_Thread_local\fR support, opting out of optional VLA, Complex, and C11 Threads features.
