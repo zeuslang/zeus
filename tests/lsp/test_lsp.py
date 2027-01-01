@@ -40,7 +40,7 @@ def path_to_uri(path):
 
 
 def run_lsp_session(zeus_bin, extra_args, steps_fn):
-    cmd = [zeus_bin, "lsp"] + extra_args
+    cmd = [zeus_bin, "--lsp"] + extra_args
     env = os.environ.copy()
     env.setdefault("ASAN_OPTIONS", "abort_on_error=1:halt_on_error=1")
     proc = subprocess.Popen(
@@ -332,7 +332,7 @@ def test_h2_adversarial_hardening(zeus_bin, tmpdir):
     code = many_syms + "\nint use_it(void) {\n    return sym_item_0;\n}\n"
 
     proc = subprocess.Popen(
-        [zeus_bin, "lsp"],
+        [zeus_bin, "--lsp"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

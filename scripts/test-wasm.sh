@@ -1082,7 +1082,7 @@ echo "[test-wasm:${MODE}] testing native zero-dep WASI Preview 2 Components (--w
 # 1. `zeus wit-bindgen` + custom WIT world Component (record, enum, flags, string, list<record>)
 COMP_DIR="${OUT_DIR}/component"
 mkdir -p "${COMP_DIR}"
-"${ZEUS}" wit-bindgen "${ROOT}/tests/wasm/calc.wit" -o "${COMP_DIR}/calc_bindings.h"
+"${ZEUS}" --wit-bindgen "${ROOT}/tests/wasm/calc.wit" -o "${COMP_DIR}/calc_bindings.h"
 "${ZEUS}" --target=wasm32 --wasi=component --wit="${ROOT}/tests/wasm/calc.wit" -O2 --verify-ir \
     -I"${COMP_DIR}" "${ROOT}/tests/wasm/test_wasi_component.c" -o "${COMP_DIR}/calc_comp.wasm"
 # Verify Component Model magic bytes: 00 61 73 6d 0d 00 01 00

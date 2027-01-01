@@ -1536,7 +1536,7 @@ int zeus_debug_cli_main(int argc, char **argv) {
     d.ctx->interp.debug_hook = dbg_cli_hook;
     d.ctx->interp.debug_ud = &d;
 
-    printf("ZEUS Debugger (zero-ptrace C11/Safe-C VM) — loaded %s\n", dbg_basename(d.primary_file));
+    printf("zeus debugger (C11/Safe C VM): loaded %s\n", dbg_basename(d.primary_file));
     printf("Type 'help' for commands.\n");
     fflush(stdout);
 

@@ -10,7 +10,7 @@ import time
 
 
 def run_zdb(zeus_bin, extra_args, cmds, timeout=30):
-    cmd = [zeus_bin, "debug"] + extra_args
+    cmd = [zeus_bin, "--debug"] + extra_args
     proc = subprocess.run(
         cmd,
         input="\n".join(cmds) + "\n",

@@ -318,16 +318,6 @@ static bool file_exists_readable(const char *path) {
     return true;
 }
 
-static bool path_exists_on_disk(const char *path) {
-    if (path == NULL || path[0] == '\0') { return false; }
-#if defined(_WIN32)
-    return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
-#else
-    struct stat st;
-    return stat(path, &st) == 0;
-#endif
-}
-
 static char *dup_str_heap(const char *s) {
     size_t n = strlen(s);
     char *p = (char *)malloc(n + 1u);
@@ -435,19 +425,19 @@ static int run_wit_bindgen_subcommand(int argc, char **argv) {
         } else if (argv[i][0] != '-') {
             wit_path = argv[i];
         } else {
-            fprintf(stderr, "zeus wit-bindgen: unknown option '%s'\n", argv[i]);
+            fprintf(stderr, "zeus --wit-bindgen: unknown option '%s'\n", argv[i]);
             return 1;
         }
     }
     if (wit_path == NULL) {
-        fprintf(stderr, "zeus: error: usage: zeus wit-bindgen <world.wit> [-o <world.h>]\n");
+        fprintf(stderr, "zeus: error: usage: zeus --wit-bindgen <world.wit> [-o <world.h>]\n");
         return 1;
     }
     uint8_t *src = NULL;
     size_t len = 0u;
     if (zeus_read_regular_file_limited(wit_path, false, 0u, 4u * 1024u * 1024u,
                                       false, &src, &len) != ZEUS_READ_FILE_OK || src == NULL) {
-        fprintf(stderr, "zeus wit-bindgen: cannot read '%s'\n", wit_path);
+        fprintf(stderr, "zeus --wit-bindgen: cannot read '%s'\n", wit_path);
         return 1;
     }
     ZeusArena arena;
@@ -517,7 +507,7 @@ static int run_ar_subcommand_at(int argc, char **argv, int start_idx) {
         }
     }
     if (idx >= argc) {
-        fprintf(stderr, "zeus: error: usage: zeus ar [--gnu|--bsd|--thin] [rcsT|t] <out.a> <obj>...\n");
+        fprintf(stderr, "zeus: error: usage: zeus --ar [--gnu|--bsd|--thin] [rcsT|t] <out.a> <obj>...\n");
         return 1;
     }
     const char *out_ar = argv[idx++];
@@ -1787,54 +1777,35 @@ int main(int argc, char **argv) {
 
     if (argc >= 2) {
         const char *a1 = argv[1];
-        bool is_flag_ar = (strcmp(a1, "--ar") == 0);
-        bool is_flag_ranlib = (strcmp(a1, "--ranlib") == 0);
-        bool is_flag_dlltool = (strcmp(a1, "--dlltool") == 0);
-        bool is_flag_wit = (strcmp(a1, "--wit-bindgen") == 0);
-        bool is_flag_repl = (strcmp(a1, "--repl") == 0);
-        bool is_flag_lsp = (strcmp(a1, "--lsp") == 0);
-        bool is_flag_dap = (strcmp(a1, "--dap") == 0);
-        bool is_flag_debug = (strcmp(a1, "--debug") == 0);
-        /* Preserve legacy positional aliases ONLY when argv[1] does not exist on disk
-         * so CC=zeus is 100% immune to colliding with files named debug/repl/lsp/dap/ar. */
-        bool on_disk = (!is_flag_ar && !is_flag_ranlib && !is_flag_dlltool &&
-                        !is_flag_wit && !is_flag_repl &&
-                        !is_flag_lsp && !is_flag_dap && !is_flag_debug)
-                           ? path_exists_on_disk(a1)
-                           : false;
-        if (!on_disk && strcmp(a1, "cc") == 0 && !cli_progname_eq(argv[0], "zeus-cc")) {
-            /* Shift `zeus cc ...` -> `zeus ...` */
-            for (int k = 1; k + 1 < argc; k++) { argv[k] = argv[k + 1]; }
-            argc--;
-        } else if (is_flag_ar || (!on_disk && strcmp(a1, "ar") == 0)) {
+        if (strcmp(a1, "--ar") == 0) {
             int rc = run_ar_subcommand_at(argc, argv, 2);
             argvec_free(&exp_args);
             return rc;
-        } else if (is_flag_ranlib || (!on_disk && strcmp(a1, "ranlib") == 0)) {
+        } else if (strcmp(a1, "--ranlib") == 0) {
             int rc = run_ranlib_subcommand_at(argc, argv, 2);
             argvec_free(&exp_args);
             return rc;
-        } else if (is_flag_dlltool || (!on_disk && strcmp(a1, "dlltool") == 0)) {
+        } else if (strcmp(a1, "--dlltool") == 0) {
             int rc = run_dlltool_subcommand_at(argc, argv, 2);
             argvec_free(&exp_args);
             return rc;
-        } else if (is_flag_wit || (!on_disk && strcmp(a1, "wit-bindgen") == 0)) {
+        } else if (strcmp(a1, "--wit-bindgen") == 0) {
             int rc = run_wit_bindgen_subcommand(argc, argv);
             argvec_free(&exp_args);
             return rc;
-        } else if (is_flag_repl || (!on_disk && strcmp(a1, "repl") == 0)) {
+        } else if (strcmp(a1, "--repl") == 0) {
             int rc = zeus_repl_tui_main(argc - 1, argv + 1);
             argvec_free(&exp_args);
             return rc;
-        } else if (is_flag_lsp || (!on_disk && strcmp(a1, "lsp") == 0)) {
+        } else if (strcmp(a1, "--lsp") == 0) {
             int rc = zeus_lsp_main(argc - 1, argv + 1);
             argvec_free(&exp_args);
             return rc;
-        } else if (is_flag_dap || (!on_disk && strcmp(a1, "dap") == 0)) {
+        } else if (strcmp(a1, "--dap") == 0) {
             int rc = zeus_dap_main(argc - 1, argv + 1);
             argvec_free(&exp_args);
             return rc;
-        } else if (is_flag_debug || (!on_disk && strcmp(a1, "debug") == 0)) {
+        } else if (strcmp(a1, "--debug") == 0) {
             int rc = zeus_debug_cli_main(argc - 1, argv + 1);
             argvec_free(&exp_args);
             return rc;
@@ -1843,7 +1814,7 @@ int main(int argc, char **argv) {
 
     if (argc == 1) {
         fprintf(stderr, "zeus: error: no input files\n"
-                        "Try 'zeus --help' for usage, or 'zeus repl' for the interactive REPL.\n");
+                        "Try 'zeus --help' for usage, or 'zeus --repl' for the interactive REPL.\n");
         argvec_free(&exp_args);
         return 1;
     }

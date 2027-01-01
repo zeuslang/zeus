@@ -1394,9 +1394,9 @@ int zeus_repl_tui_main(int argc, char **argv) {
 #endif
 
     if (color) { fputs(T_BOLD, stdout); }
-    fprintf(stdout, "ZEUS %s", zeus_version());
+    fprintf(stdout, "zeus %s", zeus_version());
     if (color) { fputs(T_RESET, stdout); }
-    fprintf(stdout, " — C11/Safe C REPL (%s%s, -O%d). Type :help for commands, :q to quit.\n",
+    fprintf(stdout, " (C11/Safe C REPL, %s%s, -O%d). Type :help for commands, :q to quit.\n",
             zeus_repl_get_mode(r) == ZEUS_REPL_JIT ? "jit" : "interp",
             zeus_repl_get_safec(r) ? "+safec" : "",
             (int)zeus_repl_get_opt_level(r));

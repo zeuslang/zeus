@@ -2005,7 +2005,7 @@ int zeus_debug_native_run(const DbgNativeOpts *opts) {
         d.ses.slide = load_base - d.ses.dw.link_base;
     }
 
-    printf("ZEUS Native Debugger (%s) — %s (pid %" PRIu64 ", slide 0x%" PRIx64 ")\n",
+    printf("zeus native debugger (%s): %s (pid %" PRIu64 ", slide 0x%" PRIx64 ")\n",
            dbg_target_backend_name(d.ses.target),
            opts->exe_path != NULL ? nat_basename(opts->exe_path) : "<attached>",
            dbg_target_pid(d.ses.target), d.ses.slide);

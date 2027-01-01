@@ -785,9 +785,9 @@ static void test_flag_tool_modes_and_collisions(const char *dir) {
     (void)snprintf(cmd, sizeof(cmd), "%s --debug --help >/dev/null 2>&1", zeus);
     CHECK(run_cmd(cmd) == 0, "--debug --help exits cleanly");
 
-    /* 3. Legacy positional alias still works when no file of that name exists */
-    (void)snprintf(cmd, sizeof(cmd), "printf ':quit\\n' | %s repl --interp >/dev/null 2>&1", zeus);
-    CHECK(run_cmd(cmd) == 0, "legacy positional repl alias works when no file named repl exists");
+    /* 3. Bare positional 'repl' is NOT treated as a subcommand (treated as input file) */
+    (void)snprintf(cmd, sizeof(cmd), "%s repl >/dev/null 2>&1", zeus);
+    CHECK(run_cmd(cmd) != 0, "bare positional repl is rejected as input file rather than launching REPL");
 
     /* 4. Filename collision immunity: file literally named 'debug' compiles instead of launching debugger */
     (void)snprintf(dbg_f, sizeof(dbg_f), "%s/debug", tdir);
@@ -895,7 +895,7 @@ static void test_m1_driver_gems(const char *dir) {
     CHECK(run_cmd(cmd) != 0, "-c -o /dev/null still fails on compile error");
 
     /* 2. -l:filename exact-filename library search */
-    (void)snprintf(cmd, sizeof(cmd), "%s -c %s -o %s && %s ar rcs %s %s",
+    (void)snprintf(cmd, sizeof(cmd), "%s -c %s -o %s && %s --ar rcs %s %s",
                    zeus, lib_src, lib_o, zeus, exact_a, lib_o);
     CHECK(run_cmd(cmd) == 0, "build custom_exact_name.a");
     (void)snprintf(cmd, sizeof(cmd), "%s %s -L%s -l:custom_exact_name.a -o %s && %s",

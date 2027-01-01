@@ -15,7 +15,7 @@ class DapClient:
         env = os.environ.copy()
         env.setdefault("ASAN_OPTIONS", "abort_on_error=1:halt_on_error=1")
         self.proc = subprocess.Popen(
-            [zeus_bin, "dap"],
+            [zeus_bin, "--dap"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

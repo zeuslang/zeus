@@ -1533,7 +1533,7 @@ static void handle_hover(LspServer *srv, const ZeusJsonVal *id, const ZeusJsonVa
             (void)zeus_buf_push_str(&md, (const char *)decl.data);
             (void)zeus_buf_push_str(&md, ";\n```\n\n");
             char meta[256];
-            (void)snprintf(meta, sizeof(meta), "%s — `sizeof` = **%llu** bytes, `alignof` = **%u** bytes",
+            (void)snprintf(meta, sizeof(meta), "%s: `sizeof` = **%llu** bytes, `alignof` = **%u** bytes",
                            v->is_param ? "Parameter" : "Local variable",
                            (unsigned long long)v->type->size, v->type->align);
             (void)zeus_buf_push_str(&md, meta);
@@ -1600,7 +1600,7 @@ static void handle_hover(LspServer *srv, const ZeusJsonVal *id, const ZeusJsonVa
             (void)zeus_buf_push_str(&md, (const char *)decl.data);
             (void)zeus_buf_push_str(&md, ";\n```\n\n");
             char meta[256];
-            (void)snprintf(meta, sizeof(meta), "Global variable — `sizeof` = **%llu** bytes, `alignof` = **%u** bytes",
+            (void)snprintf(meta, sizeof(meta), "Global variable: `sizeof` = **%llu** bytes, `alignof` = **%u** bytes",
                            (unsigned long long)g->type->size, g->type->align);
             (void)zeus_buf_push_str(&md, meta);
             append_safec_type_meta(&md, g->type);

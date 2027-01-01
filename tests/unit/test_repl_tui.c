@@ -87,7 +87,7 @@ static void test_pty_session(const char *zeus_bin) {
 
     if (pid == 0) {
         (void)setenv("NO_COLOR", "1", 1);
-        execl(zeus_bin, zeus_bin, "repl", "--no-init", "--no-color",
+        execl(zeus_bin, zeus_bin, "--repl", "--no-init", "--no-color",
               "--history", hist_path, (char *)NULL);
         _exit(127);
     }
