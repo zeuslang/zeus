@@ -639,7 +639,22 @@ def main():
             test_native_expr_and_conditional_bp(zeus_bin, td)
             test_native_multithread_cli(zeus_bin, td)
         if platform.system() == "Darwin" and platform.machine() == "arm64":
-            test_native_rosetta2_x86_64(zeus_bin, td)
+            rosetta_ok = False
+            if os.path.exists("/Library/Apple/usr/libexec/oah/libRosettaRuntime") and not os.environ.get("CI"):
+                try:
+                    r = subprocess.run(
+                        ["arch", "-x86_64", "/usr/bin/true"],
+                        timeout=5,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    rosetta_ok = r.returncode == 0
+                except Exception:
+                    rosetta_ok = False
+            if rosetta_ok:
+                test_native_rosetta2_x86_64(zeus_bin, td)
+            else:
+                print("  [SKIP] Rosetta 2 x86_64-darwin native debugging (Rosetta 2 unavailable or virtualized CI)")
 
 
 if __name__ == "__main__":

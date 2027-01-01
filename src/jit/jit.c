@@ -40,6 +40,13 @@ static unsigned long long *zeus_win_scanf_opts(void) {
     return __local_stdio_scanf_options();
 }
 
+static int zeus_win_fpclassify(double x) { return fpclassify(x); }
+static int zeus_win_fpclassifyf(float x) { return fpclassify(x); }
+static int zeus_win_isnan(double x) { return isnan(x); }
+static int zeus_win_isnanf(float x) { return isnan(x); }
+static int zeus_win_isinf(double x) { return isinf(x); }
+static int zeus_win_isinff(float x) { return isinf(x); }
+
 static void *win_lookup_crt_sym(const char *name) {
     /* On Windows UCRT, functions like printf/snprintf/fprintf are inline wrappers around
      * __stdio_common_vfprintf and are not directly exported from ucrtbase.dll. Bind common
@@ -78,6 +85,12 @@ static void *win_lookup_crt_sym(const char *name) {
         WSYM(floor), WSYM(floorf), WSYM(ceil), WSYM(ceilf), WSYM(round), WSYM(trunc),
         WSYM(fmod), WSYM(pow), WSYM(powf), WSYM(exp), WSYM(expf), WSYM(log), WSYM(logf),
         WSYM(log10), WSYM(log2), WSYM(ldexp), WSYM(frexp),
+        WSYMA("__fpclassify", zeus_win_fpclassify),
+        WSYMA("__fpclassifyf", zeus_win_fpclassifyf),
+        WSYMA("__isnan", zeus_win_isnan),
+        WSYMA("__isnanf", zeus_win_isnanf),
+        WSYMA("__isinf", zeus_win_isinf),
+        WSYMA("__isinff", zeus_win_isinff),
         WSYM(longjmp),
 #ifdef __MINGW32__
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -389,6 +402,10 @@ void zeus_jit_free(ZeusJitImage *jit) {
         (void)FreeLibrary((HMODULE)jit->libm_handle);
         jit->libm_handle = NULL;
     }
+    if (jit->libgcc_handle != NULL) {
+        (void)FreeLibrary((HMODULE)jit->libgcc_handle);
+        jit->libgcc_handle = NULL;
+    }
 #endif
     jit_tls_state_free((ZeusJitTlsState *)jit->tls_state);
     jit->tls_state = NULL;
@@ -686,6 +703,18 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
                     }
                     if (hm != NULL) {
                         FARPROC fp = GetProcAddress(hm, s->name.ptr);
+                        if (fp != NULL) {
+                            uintptr_t fp_val = (uintptr_t)fp;
+                            memcpy(&addr, &fp_val, sizeof(addr));
+                        }
+                    }
+                }
+                if (addr == NULL && strncmp(s->name.ptr, "pthread_", 8u) == 0) {
+                    if (jit->libgcc_handle == NULL) {
+                        jit->libgcc_handle = (void *)LoadLibraryA("libwinpthread-1.dll");
+                    }
+                    if (jit->libgcc_handle != NULL) {
+                        FARPROC fp = GetProcAddress((HMODULE)jit->libgcc_handle, s->name.ptr);
                         if (fp != NULL) {
                             uintptr_t fp_val = (uintptr_t)fp;
                             memcpy(&addr, &fp_val, sizeof(addr));
