@@ -30,6 +30,9 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
     export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
     DARWIN_MINOS_FLAGS=(-mmacosx-version-min="${MACOSX_DEPLOYMENT_TARGET}")
     STRICT_CFLAGS+=("${DARWIN_MINOS_FLAGS[@]}")
+elif [[ "$(uname -s)" == "Linux" ]]; then
+    # Build PIC static archives on Linux so libzeus*.a link cleanly into shared objects (.so)
+    STRICT_CFLAGS+=(-fPIC)
 fi
 
 INCLUDES=(
