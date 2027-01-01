@@ -2008,10 +2008,24 @@ ZeusStatus zeus_interp_ffi_call(ZeusInterpModule *im, const char *sym_name,
     }
     if ((strcmp(fn, "__fpclassify") == 0 || strcmp(fn, "__fpclassifyd") == 0 ||
          strcmp(fn, "__fpclassifyl") == 0) && n >= 1u) {
-        out_ret->i64[0] = fpclassify(args[0].f64[0]); return ZEUS_OK;
+        uint64_t bits = 0u;
+        memcpy(&bits, &args[0].f64[0], sizeof(bits));
+        uint64_t exp = (bits >> 52) & 0x7ffu;
+        uint64_t frac = bits & UINT64_C(0xfffffffffffff);
+        if (exp == 0x7ffu) { out_ret->i64[0] = (frac != 0u) ? FP_NAN : FP_INFINITE; }
+        else if (exp == 0u) { out_ret->i64[0] = (frac != 0u) ? FP_SUBNORMAL : FP_ZERO; }
+        else { out_ret->i64[0] = FP_NORMAL; }
+        return ZEUS_OK;
     }
     if (strcmp(fn, "__fpclassifyf") == 0 && n >= 1u) {
-        out_ret->i64[0] = fpclassify(args[0].f32[0]); return ZEUS_OK;
+        uint32_t bits = 0u;
+        memcpy(&bits, &args[0].f32[0], sizeof(bits));
+        uint32_t exp = (bits >> 23) & 0xffu;
+        uint32_t frac = bits & 0x7fffffu;
+        if (exp == 0xffu) { out_ret->i64[0] = (frac != 0u) ? FP_NAN : FP_INFINITE; }
+        else if (exp == 0u) { out_ret->i64[0] = (frac != 0u) ? FP_SUBNORMAL : FP_ZERO; }
+        else { out_ret->i64[0] = FP_NORMAL; }
+        return ZEUS_OK;
     }
     if ((strcmp(fn, "__signbit") == 0 || strcmp(fn, "__signbitd") == 0 ||
          strcmp(fn, "__signbitl") == 0) && n >= 1u) {

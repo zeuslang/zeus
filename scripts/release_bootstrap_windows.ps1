@@ -155,8 +155,8 @@ function Build-Stage0([string]$OptFlag, [string]$TreeDir, [string]$ObjDir, [stri
             if ($LASTEXITCODE -ne 0) { throw "Stage 0 ($OptFlag) failed compiling $s" }
             $objs.Add($o)
         }
-        & $CcBin $OptFlag @($objs.ToArray()) -o $OutExe
-        if ($LASTEXITCODE -ne 0) { throw "Stage 0 ($OptFlag) failed linking $OutExe" }
+        & $CcBin $OptFlag @($objs.ToArray()) "-Wl,--stack,8388608" -o $OutExe
+        if ($LASTEXITCODE -ne 0) { throw "Stage 0 ($OptFlag) failed linking $OutExe (exit=$LASTEXITCODE)" }
     } finally {
         Pop-Location
     }
@@ -175,11 +175,11 @@ function Build-WithZeus([string]$Compiler, [string]$TreeDir, [string]$ObjDir, [s
         foreach ($s in $AllSrcs) {
             $o = Join-Path $ObjDir (($s -replace '/', '_') + ".obj")
             & $Compiler @flags -c $s -o $o
-            if ($LASTEXITCODE -ne 0) { throw "Zeus ($Compiler) failed compiling $s" }
+            if ($LASTEXITCODE -ne 0) { throw "Zeus ($Compiler) failed compiling $s (exit=$LASTEXITCODE)" }
             $objs.Add($o)
         }
         & $Compiler @($objs.ToArray()) -o $OutExe
-        if ($LASTEXITCODE -ne 0) { throw "Zeus ($Compiler) failed linking $OutExe" }
+        if ($LASTEXITCODE -ne 0) { throw "Zeus ($Compiler) failed linking $OutExe (exit=$LASTEXITCODE)" }
     } finally {
         Pop-Location
     }

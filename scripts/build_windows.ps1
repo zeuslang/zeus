@@ -204,7 +204,7 @@ if ($BuildCli) {
     }
     $libPath = (Join-Path $OutDir "libzeus.a").Replace('\', '/')
     $zeusExe = (Join-Path $OutDir "zeus.exe").Replace('\', '/')
-    $linkArgs = @() + $ModeFlags + $cliObjs.ToArray() + @($libPath, "-o", $zeusExe)
+    $linkArgs = @() + $ModeFlags + $cliObjs.ToArray() + @($libPath, "-Wl,--stack,8388608", "-o", $zeusExe)
     & $CcBin @linkArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Link failed ($LASTEXITCODE): $zeusExe"

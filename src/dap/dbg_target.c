@@ -1752,24 +1752,27 @@ static void pt_apply_hw_wps_to_tid(DbgTarget *t, pid_t tid) {
     (void)ptrace(PTRACE_SETREGSET, tid, (void *)(uintptr_t)NT_ARM_HW_WATCH, &iov);
 #elif defined(__x86_64__)
     uint64_t dr7 = 0u;
+    size_t dr_base = offsetof(struct user, u_debugreg);
+    size_t dr_stride = sizeof(((struct user *)0)->u_debugreg[0]);
     for (unsigned i = 0u; i < 4u; i++) {
+        size_t dr_off = dr_base + (size_t)i * dr_stride;
         if (t->wps[i].active) {
             (void)ptrace(PTRACE_POKEUSER, tid,
-                         (void *)(uintptr_t)offsetof(struct user, u_debugreg[i]),
+                         (void *)(uintptr_t)dr_off,
                          (void *)(uintptr_t)t->wps[i].addr);
             unsigned shift = 16u + i * 4u;
             uint64_t cfg = 1ULL | (x86_wp_len_bits(t->wps[i].size) << 2);
             dr7 |= (cfg << shift) | (1ULL << (i * 2u));
         } else {
             (void)ptrace(PTRACE_POKEUSER, tid,
-                         (void *)(uintptr_t)offsetof(struct user, u_debugreg[i]), NULL);
+                         (void *)(uintptr_t)dr_off, NULL);
         }
     }
     (void)ptrace(PTRACE_POKEUSER, tid,
-                 (void *)(uintptr_t)offsetof(struct user, u_debugreg[7]),
+                 (void *)(uintptr_t)(dr_base + 7u * dr_stride),
                  (void *)(uintptr_t)dr7);
     (void)ptrace(PTRACE_POKEUSER, tid,
-                 (void *)(uintptr_t)offsetof(struct user, u_debugreg[6]), NULL);
+                 (void *)(uintptr_t)(dr_base + 6u * dr_stride), NULL);
 #else
     (void)t; (void)tid;
 #endif

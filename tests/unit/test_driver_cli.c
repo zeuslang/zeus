@@ -1098,7 +1098,7 @@ static void test_visibility_exports_and_toolchain_gems(const char *dir) {
     CHECK(run_cmd(cmd) != 0, "-fsanitize-trap=undefined overflowing add traps");
 
     /* 4. Safe C cross-TU complete struct layout & -fno-strict-aliasing link-check */
-    char tu1[512], tu2[512], tu1o[512], tu2o[512], link_bin[512];
+    char tu1[600], tu2[600], tu1o[600], tu2o[600], link_bin[600];
     (void)snprintf(tu1, sizeof(tu1), "%s/tu1.c", gdir);
     (void)snprintf(tu2, sizeof(tu2), "%s/tu2.c", gdir);
     (void)snprintf(tu1o, sizeof(tu1o), "%s/tu1.o", gdir);

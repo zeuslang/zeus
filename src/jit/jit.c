@@ -74,8 +74,8 @@ static void *win_lookup_crt_sym(const char *name) {
         WSYM(log10), WSYM(log2), WSYM(ldexp), WSYM(frexp),
         WSYM(longjmp),
 #ifdef __MINGW32__
-        WSYMA("__mingw_longjmp", __mingw_longjmp),
 #if defined(__aarch64__) || defined(_M_ARM64)
+        WSYMA("__mingw_longjmp", __mingw_longjmp),
         WSYMA("_setjmpex", _setjmpex),
 #endif
 #endif
