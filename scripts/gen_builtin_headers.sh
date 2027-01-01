@@ -15,6 +15,7 @@ HEADERS=(
     stdatomic.h
     limits.h
     float.h
+    math.h
     inttypes.h
     intrin.h
     stdalign.h

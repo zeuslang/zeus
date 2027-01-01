@@ -4,19 +4,154 @@ This guide covers building Zeus from source, compiling and running C11 and Safe 
 
 ---
 
-## 1. Prerequisites & Building
+## 1. Installing Prebuilt Releases or Building from Source
 
-Zeus has no external library dependencies. You only need a C11 host compiler (`clang`, `cc`, or `gcc`), `make`, and `bash`.
+### Option A: Prebuilt Self-Hosted Binaries (GitHub Releases)
+
+Prebuilt `.zip` archives are published on [GitHub Releases](https://github.com/zeuslang/zeus/releases) for:
+- **macOS 12+:** `zeus-<ver>-darwin-arm64.zip` (Apple Silicon), `zeus-<ver>-darwin-x86_64.zip` (Intel)
+- **Linux (glibc):** `zeus-<ver>-linux-x86_64.zip`, `zeus-<ver>-linux-arm64.zip`, `zeus-<ver>-linux-riscv64.zip`
+- **Windows (UCRT):** `zeus-<ver>-windows-x86_64.zip`, `zeus-<ver>-windows-arm64.zip`
+- **WebAssembly:** `zeus-<ver>-wasm.zip` (`wasm/zeus.js`, `wasm/zeus.wasm`, `lib/libzeus.a`, `lib/libzeus_interp.a`, `lib/libzeus_vm.a`)
+
+Every native release binary (`zeus` / `zeus.exe`) and static archive (`libzeus.a`, `libzeus_interp.a`, `libzeus_vm.a`) is **Stage 2 self-hosted** (compiled and linked natively by Zeus itself after verifying bit-exact `Stage 1A == Stage 2 == Stage 1B-DDC` fixpoint hashes recorded in `PROVENANCE.txt`).
+
+Each `.zip` also bundles [`zeus_sysroot`](https://github.com/zeuslang/zeus_sysroot) under `lib/zeus/sysroot/`, which `zeus` auto-discovers relative to `bin/zeus` so zero-SDK cross-compilation (`--sysroot=auto`) works immediately after unzipping with no extra setup.
+
+#### Verify Checksums
 
 ```bash
-# Check host toolchain, linkers, and optional WASM runtimes
-make doctor
+# Linux
+sha256sum -c SHA256SUMS.txt --ignore-missing
 
-# Build optimized release binary & static libraries (parallelized)
-JOBS=8 make build-release
+# macOS
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+```
 
+```powershell
+# Windows (PowerShell)
+Get-FileHash .\zeus-*-windows-x86_64.zip -Algorithm SHA256
+```
+
+#### Unsigned Binary Notes (macOS & Windows)
+
+Prebuilt binaries are not currently signed with a paid Apple Developer ID or Windows Authenticode certificate:
+
+- **macOS (Gatekeeper / `xattr` / `codesign`):** Zeus's built-in Mach-O linker embeds a valid **ad-hoc `LC_CODE_SIGNATURE`** (required on Apple Silicon). If you downloaded the `.zip` through a web browser, macOS adds `com.apple.quarantine` and Gatekeeper will block first launch. Clear the quarantine attribute after unzipping:
+  ```bash
+  unzip zeus-*-darwin-*.zip
+  xattr -dr com.apple.quarantine ./zeus-*-darwin-*
+  ```
+  *(Downloads via `curl` or `gh release download` do not set `com.apple.quarantine`. If you modify the binary locally and need to refresh its ad-hoc signature, run `codesign --force --sign - ./bin/zeus`.)*
+
+- **Windows (SmartScreen / Mark of the Web):** If you downloaded the `.zip` through a web browser, Windows attaches a Mark of the Web (`Zone.Identifier`) stream and **Windows Defender SmartScreen** may prompt *"Windows protected your PC"*. Unblock the archive before extracting (or unblock the extracted folder) in PowerShell:
+  ```powershell
+  Unblock-File -Path .\zeus-*-windows-*.zip
+  # Or recursively after extracting:
+  Get-ChildItem -Path .\zeus-*-windows-* -Recurse | Unblock-File
+  ```
+  Alternatively, click **More info → Run anyway** in the SmartScreen prompt, or right-click `zeus.exe` → **Properties** → check **Unblock**.
+
+---
+
+### Option B: Building from Source on Each OS
+
+Zeus has **zero external library dependencies**. You only need a C11 host compiler (`clang`, `gcc`, or `cc`) and either `make` + `bash` (macOS / Linux) or PowerShell + `llvm-mingw` (Windows).
+
+#### macOS (Apple Silicon & Intel)
+
+1. Install Apple Command Line Tools (provides `clang`, `ar`, `make`, and `MacOSX.sdk`):
+   ```bash
+   xcode-select --install
+   ```
+2. Clone and build:
+   ```bash
+   git clone https://github.com/zeuslang/zeus.git
+   cd zeus
+   make doctor
+   JOBS=$(sysctl -n hw.ncpu) make build-release
+   ```
+3. Optional: install system-wide (with `libzeus.pc` and `zeus.1` man page):
+   ```bash
+   sudo make install PREFIX=/usr/local
+   ```
+
+#### Linux (x86_64 & ARM64)
+
+1. Install a C11 compiler (`gcc` or `clang`), `make`, `binutils`, and `python3` (for LSP/DAP/test scripts):
+   ```bash
+   # Debian / Ubuntu
+   sudo apt-get update && sudo apt-get install -y build-essential clang binutils python3
+
+   # Fedora / RHEL
+   sudo dnf install -y gcc clang make binutils python3
+
+   # Arch Linux
+   sudo pacman -S --needed base-devel clang python
+   ```
+2. Clone and build (works with either `CC=gcc` or `CC=clang`):
+   ```bash
+   git clone https://github.com/zeuslang/zeus.git
+   cd zeus
+   make doctor
+   JOBS=$(nproc) make build-release
+   ```
+3. Optional system-wide install:
+   ```bash
+   sudo make install PREFIX=/usr/local
+   ```
+
+#### Windows (x86_64 & ARM64)
+
+Zeus uses the UCRT MinGW-w64 headers and `clang.exe` / `llvm-ar.exe` from [`llvm-mingw`](https://github.com/mstorsjo/llvm-mingw/releases) (installed at `C:\llvm-mingw`, which `zeus.exe` also auto-discovers for system headers and import libraries):
+
+1. Download the matching UCRT archive from [mstorsjo/llvm-mingw Releases](https://github.com/mstorsjo/llvm-mingw/releases):
+   - Windows x86_64: `llvm-mingw-<tag>-ucrt-x86_64.zip`
+   - Windows ARM64: `llvm-mingw-<tag>-ucrt-aarch64.zip`
+2. Extract it to `C:\llvm-mingw` and add `C:\llvm-mingw\bin` to `PATH` (PowerShell):
+   ```powershell
+   $env:PATH = "C:\llvm-mingw\bin;$env:PATH"
+   clang.exe --version
+   ```
+3. Clone and build (`zeus.exe`, `libzeus.a`, `libzeus_interp.a`, and `libzeus_vm.a`):
+   ```powershell
+   git clone https://github.com/zeuslang/zeus.git
+   cd zeus
+   pwsh -File scripts/build_windows.ps1 -Target all -Mode release
+   # Debug build:
+   pwsh -File scripts/build_windows.ps1 -Target all -Mode debug
+   ```
+   *(Pass `-CC` / `-Ar` if your toolchain lives outside `C:\llvm-mingw\bin`.)*
+4. Run the native Windows verification suite:
+   ```powershell
+   pwsh -File scripts/test_windows.ps1
+   ```
+
+#### Linux RISC-V 64 (Native or Cross-Built via QEMU)
+
+On a native `riscv64-linux` machine, build with the standard Linux steps above (`JOBS=$(nproc) make build-release`). To cross-build and self-host a verified RISC-V 64 release binary from an x86_64 or ARM64 Linux host:
+
+```bash
+sudo apt-get update && sudo apt-get install -y \
+    build-essential clang gcc-riscv64-linux-gnu libc6-dev-riscv64-cross \
+    qemu-user binutils-riscv64-linux-gnu
+
+TARGET_NAME=linux-riscv64 \
+ZEUS_TARGET=riscv64-linux \
+EMU="qemu-riscv64 -L /usr/riscv64-linux-gnu" \
+CROSS_SYSINC="-isystem /usr/riscv64-linux-gnu/include" \
+CC=gcc CC_DDC=clang AR=riscv64-linux-gnu-ar JOBS=$(nproc) \
+bash scripts/release-bootstrap.sh
+```
+
+#### Build Modes & Outputs
+
+```bash
 # Build debug binary (with assertions & debug symbols)
 JOBS=8 make build
+
+# Build optimized release binary (-O2)
+JOBS=8 make build-release
 
 # Build AddressSanitizer + UndefinedBehaviorSanitizer build
 JOBS=8 make build-san
@@ -26,15 +161,30 @@ make check
 ```
 
 Build outputs are placed under `build/<mode>/`:
-- `build/release/zeus` — standalone CLI compiler, linker, archiver, JIT, bytecode VM, REPL, LSP, DAP, and debugger
+- `build/release/zeus` (`build\release\zeus.exe` on Windows) — standalone CLI compiler, linker, archiver, JIT, bytecode VM, REPL, LSP, DAP, and debugger
 - `build/release/libzeus.a` — full embeddable compiler + W^X JIT + interpreter library
 - `build/release/libzeus_interp.a` — iOS-safe interpreter-only library (zero `MAP_JIT`/`PROT_EXEC`/`dlsym`)
 - `build/release/libzeus_vm.a` — compact bytecode VM runtime archive (`< 250 KiB`)
 
-Install system-wide (with `libzeus.pc` pkg-config manifest and `zeus.1` man page):
+#### Self-Hosting Double-Build & Diverse Double-Compiling (DDC)
+
+To build a **self-hosted Stage 2** Zeus binary (matching the official GitHub Releases rather than a Stage 0 Clang/GCC build) and prove byte-for-byte reproducibility across Stage 1A, Stage 2, and a diverse Stage 1B seed:
 
 ```bash
-make install PREFIX=/usr/local
+# Quick 3-stage self-hosting fixpoint + ASan/DWARF dogfooding (macOS / Linux)
+make bootstrap
+
+# Cross-directory 3-stage fixpoint + Diverse Double-Compiling (macOS / Linux)
+JOBS=4 make bootstrap-ddc
+
+# Full self-hosted release build + static libraries + bundled sysroot -> dist/zeus-*.zip (macOS / Linux)
+# On Linux you can pass CC=gcc CC_DDC=clang for true two-compiler DDC:
+JOBS=4 bash scripts/release-bootstrap.sh
+```
+
+```powershell
+# Windows (x86_64 & ARM64): 3-stage fixpoint + DDC + self-hosted libs + dist\zeus-*.zip
+pwsh -File scripts/release_bootstrap_windows.ps1
 ```
 
 ---

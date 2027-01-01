@@ -1,0 +1,461 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to package (e.g. 0.1.0; leave empty to use include/zeus.h)'
+        required: false
+        default: ''
+      sysroot_ref:
+        description: 'Git ref of zeuslang/zeus_sysroot to bundle under lib/zeus/sysroot/'
+        required: false
+        default: 'main'
+      publish_release:
+        description: 'Publish GitHub Release (true) or build & upload workflow artifacts only (false)'
+        type: boolean
+        required: false
+        default: false
+      prerelease:
+        description: 'Mark GitHub Release as prerelease'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  LLVM_MINGW_TAG: "20251216"
+
+jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      publish: ${{ steps.ver.outputs.publish }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
+      sysroot_ref: ${{ steps.ver.outputs.sysroot_ref }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Determine version and release mode
+        id: ver
+        run: |
+          set -euo pipefail
+          INPUT_VER="${{ inputs.version }}"
+          if [[ -n "${INPUT_VER}" ]]; then
+            VER="${INPUT_VER#v}"
+          else
+            VER="$(sed -n 's/^#define ZEUS_VERSION_STRING "\([^"]*\)"/\1/p' include/zeus.h)"
+          fi
+          TAG="v${VER}"
+          PUBLISH="${{ inputs.publish_release }}"
+          PRERELEASE="${{ inputs.prerelease }}"
+          SYSROOT_REF="${{ inputs.sysroot_ref }}"
+          if [[ -z "${SYSROOT_REF}" ]]; then
+            SYSROOT_REF="main"
+          fi
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "publish=${PUBLISH}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
+          echo "sysroot_ref=${SYSROOT_REF}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved version=${VER} tag=${TAG} sysroot_ref=${SYSROOT_REF} publish=${PUBLISH} prerelease=${PRERELEASE}"
+
+  build-unix:
+    name: Self-Hosted Release (${{ matrix.target_name }})
+    needs: resolve-version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target_name: darwin-arm64
+            os_kind: darwin
+            cc: clang
+            cc_ddc: ""
+          - runner: macos-15-intel
+            target_name: darwin-x86_64
+            os_kind: darwin
+            cc: clang
+            cc_ddc: ""
+          - runner: ubuntu-24.04
+            target_name: linux-x86_64
+            os_kind: linux
+            cc: gcc
+            cc_ddc: clang
+          - runner: ubuntu-24.04-arm
+            target_name: linux-arm64
+            os_kind: linux
+            cc: gcc
+            cc_ddc: clang
+    steps:
+      - name: Checkout zeus
+        uses: actions/checkout@v4
+
+      - name: Checkout zeus_sysroot
+        uses: actions/checkout@v4
+        with:
+          repository: zeuslang/zeus_sysroot
+          ref: ${{ needs.resolve-version.outputs.sysroot_ref }}
+          path: _zeus_sysroot
+
+      - name: Install Linux toolchain (GCC + Clang + zip)
+        if: matrix.os_kind == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang binutils zip
+
+      - name: 3-stage self-hosting DDC bootstrap & package (${{ matrix.target_name }})
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+          TARGET_NAME: ${{ matrix.target_name }}
+          CC: ${{ matrix.cc }}
+          CC_DDC: ${{ matrix.cc_ddc }}
+          JOBS: 4
+          SYSROOT_DIR: ${{ github.workspace }}/_zeus_sysroot
+          REQUIRE_SYSROOT: 1
+          DIST_DIR: ${{ github.workspace }}/dist
+        run: bash scripts/release-bootstrap.sh
+
+      - name: Upload ${{ matrix.target_name }} release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target_name }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-riscv64:
+    name: Self-Hosted Release (linux-riscv64 via QEMU)
+    needs: resolve-version
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout zeus
+        uses: actions/checkout@v4
+
+      - name: Checkout zeus_sysroot
+        uses: actions/checkout@v4
+        with:
+          repository: zeuslang/zeus_sysroot
+          ref: ${{ needs.resolve-version.outputs.sysroot_ref }}
+          path: _zeus_sysroot
+
+      - name: Install RISC-V 64 cross toolchain, Clang, QEMU, and zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user binutils-riscv64-linux-gnu zip
+
+      - name: 3-stage self-hosting DDC bootstrap & package (linux-riscv64)
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+          TARGET_NAME: linux-riscv64
+          ZEUS_TARGET: riscv64-linux
+          EMU: "qemu-riscv64 -L /usr/riscv64-linux-gnu"
+          CROSS_SYSINC: "-isystem /usr/riscv64-linux-gnu/include"
+          CC: gcc
+          CC_DDC: clang
+          AR: riscv64-linux-gnu-ar
+          JOBS: 4
+          SYSROOT_DIR: ${{ github.workspace }}/_zeus_sysroot
+          REQUIRE_SYSROOT: 1
+          DIST_DIR: ${{ github.workspace }}/dist
+        run: bash scripts/release-bootstrap.sh
+
+      - name: Upload linux-riscv64 release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-riscv64
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Self-Hosted Release (${{ matrix.target_name }})
+    needs: resolve-version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target_name: windows-x86_64
+            mingw_arch: x86_64
+          - runner: windows-11-arm
+            target_name: windows-arm64
+            mingw_arch: aarch64
+    steps:
+      - name: Checkout zeus
+        uses: actions/checkout@v4
+
+      - name: Checkout zeus_sysroot
+        uses: actions/checkout@v4
+        with:
+          repository: zeuslang/zeus_sysroot
+          ref: ${{ needs.resolve-version.outputs.sysroot_ref }}
+          path: _zeus_sysroot
+
+      - name: Cache llvm-mingw (${{ matrix.mingw_arch }})
+        id: cache-mingw
+        uses: actions/cache@v4
+        with:
+          path: C:\llvm-mingw
+          key: llvm-mingw-${{ env.LLVM_MINGW_TAG }}-ucrt-${{ matrix.mingw_arch }}
+
+      - name: Install llvm-mingw (${{ matrix.mingw_arch }})
+        if: steps.cache-mingw.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $tag = "${{ env.LLVM_MINGW_TAG }}"
+          $arch = "${{ matrix.mingw_arch }}"
+          $name = "llvm-mingw-$tag-ucrt-$arch"
+          $zip = "$env:RUNNER_TEMP\$name.zip"
+          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/$tag/$name.zip"
+          Write-Host "Downloading $url ..."
+          curl.exe -fsSL -o $zip $url
+          if (Test-Path C:\llvm-mingw) { Remove-Item -Recurse -Force C:\llvm-mingw }
+          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+          Move-Item "$env:RUNNER_TEMP\$name" C:\llvm-mingw
+          Remove-Item -Force $zip
+
+      - name: Add llvm-mingw to PATH
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_PATH -Value "C:\llvm-mingw\bin"
+
+      - name: 3-stage self-hosting DDC bootstrap & package (${{ matrix.target_name }})
+        shell: pwsh
+        run: |
+          pwsh -File scripts/release_bootstrap_windows.ps1 `
+            -Version "${{ needs.resolve-version.outputs.version }}" `
+            -TargetName "${{ matrix.target_name }}" `
+            -SysrootDir "${{ github.workspace }}\_zeus_sysroot" `
+            -RequireSysroot `
+            -DistDir "${{ github.workspace }}\dist"
+
+      - name: Upload ${{ matrix.target_name }} release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target_name }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-wasm:
+    name: Release (wasm via Emscripten + WASI self-host check)
+    needs: resolve-version
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout zeus
+        uses: actions/checkout@v4
+
+      - name: Checkout zeus_sysroot
+        uses: actions/checkout@v4
+        with:
+          repository: zeuslang/zeus_sysroot
+          ref: ${{ needs.resolve-version.outputs.sysroot_ref }}
+          path: _zeus_sysroot
+
+      - name: Install zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zip
+
+      - name: Setup Wasmtime
+        uses: bytecodealliance/actions/wasmtime/setup@v1
+
+      - name: Setup Emscripten
+        uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: latest
+
+      - name: Build host Zeus and verify WASI self-hosting (libzeus)
+        run: |
+          JOBS=4 make build-release
+          make test-wasm-selfhost
+
+      - name: Build Zeus WebAssembly package (zeus.js + zeus.wasm + all 3 libs + sysroot)
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          JOBS=4 make wasm
+          PKG="zeus-${VERSION}-wasm"
+          WORK="$(mktemp -d)"
+          STAGE="${WORK}/${PKG}"
+          mkdir -p "${STAGE}/wasm" "${STAGE}/lib/zeus/sysroot" "${STAGE}/include/zeus_builtin" "${STAGE}/share/man/man1" dist
+          cp build/wasm/zeus.js build/wasm/zeus.wasm "${STAGE}/wasm/"
+          cp build/wasm/libzeus.a build/wasm/libzeus_interp.a build/wasm/libzeus_vm.a "${STAGE}/lib/"
+          cp include/zeus.h include/zeus_repl.h "${STAGE}/include/"
+          cp include/zeus_builtin/*.h "${STAGE}/include/zeus_builtin/"
+          cp -R include/zeus_wasi "${STAGE}/include/zeus_wasi"
+          find "${STAGE}/include" -name '.DS_Store' -delete 2>/dev/null || true
+          cp docs/zeus.1 "${STAGE}/share/man/man1/zeus.1"
+          cp LICENSE README.md "${STAGE}/"
+          for sub in darwin glibc mingw musl rt; do
+            cp -R "_zeus_sysroot/${sub}" "${STAGE}/lib/zeus/sysroot/${sub}"
+          done
+          for meta in LICENSE THIRD_PARTY_NOTICES.md README.md; do
+            cp "_zeus_sysroot/${meta}" "${STAGE}/lib/zeus/sysroot/${meta}"
+          done
+          SR_REV="$(git -C _zeus_sysroot rev-parse --short HEAD)"
+          cat > "${STAGE}/BUILD_PROVENANCE.txt" <<EOF
+          Zeus WebAssembly Release Build Provenance
+          =========================================
+          Version:             ${VERSION}
+          Target:              wasm (Emscripten CLI + libzeus.a + libzeus_interp.a + libzeus_vm.a)
+          Emscripten:          $(emcc --version | head -n 1)
+          WASI self-host test: PASSED (libzeus compiled via zeus --target=wasm32 -O2 & verified in wasmtime)
+          Node.js smoke test:  PASSED (scripts/test-wasm-emcc.mjs + libzeus_interp.a + libzeus_vm.a)
+          Shipped runtime:     wasm/zeus.js, wasm/zeus.wasm
+          Shipped libraries:   lib/libzeus.a, lib/libzeus_interp.a, lib/libzeus_vm.a
+          Bundled sysroot:     lib/zeus/sysroot (${SR_REV})
+          EOF
+          (cd "${WORK}" && zip -rq -9 "${GITHUB_WORKSPACE}/dist/${PKG}.zip" "${PKG}")
+          (cd dist && sha256sum "${PKG}.zip" > "${PKG}.zip.sha256")
+          cp "${STAGE}/BUILD_PROVENANCE.txt" "dist/${PKG}.provenance.txt"
+          rm -rf "${WORK}"
+
+      - name: Upload wasm release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-wasm
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Assemble Checksums & Publish Release
+    needs: [resolve-version, build-unix, build-riscv64, build-windows, build-wasm]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Build unified SHA256SUMS.txt, PROVENANCE.txt, and release notes
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+
+          # Unified SHA256SUMS.txt for all release archives
+          cat *.sha256 | sort -k2 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+          # Unified PROVENANCE.txt across every platform
+          {
+            echo "Zeus ${TAG} Self-Hosted Build Provenance"
+            echo "========================================"
+            echo ""
+            for pf in $(ls *.provenance.txt | sort); do
+              cat "${pf}"
+              echo ""
+            done
+          } > PROVENANCE.txt
+
+          # Remove intermediate per-target sidecar files before publishing
+          rm -f *.sha256 *.provenance.txt
+
+          cat > RELEASE_NOTES.md <<EOF
+          ## Zeus ${TAG}
+
+          Every native binary (\`zeus\` / \`zeus.exe\`) and static library (\`libzeus.a\`, \`libzeus_interp.a\`, \`libzeus_vm.a\`) in this release is **self-hosted (Stage 2)** — compiled and linked natively by Zeus itself after passing a cross-directory **3-stage bootstrap fixpoint + Diverse Double-Compiling (DDC)** gate (\`Stage 1A == Stage 2 == Stage 1B-DDC\` bit-for-bit across all object files and final executables).
+
+          Each \`.zip\` archive also bundles [\`zeus_sysroot\`](https://github.com/zeuslang/zeus_sysroot) under \`lib/zeus/sysroot/\`, which \`zeus\` auto-discovers for instant zero-SDK cross-compilation (\`--sysroot=auto\`) to macOS, Linux (musl & glibc), Windows, and RISC-V 64.
+
+          ### Downloads
+
+          | Platform | Architecture | Archive | Build Method |
+          |---|---|---|---|
+          | macOS 12+ | ARM64 (Apple Silicon) | \`zeus-${VERSION}-darwin-arm64.zip\` | Stage 2 self-hosted + DDC |
+          | macOS 12+ | x86_64 (Intel) | \`zeus-${VERSION}-darwin-x86_64.zip\` | Stage 2 self-hosted + DDC |
+          | Linux (glibc) | x86_64 | \`zeus-${VERSION}-linux-x86_64.zip\` | Stage 2 self-hosted + GCC/Clang DDC |
+          | Linux (glibc) | ARM64 (aarch64) | \`zeus-${VERSION}-linux-arm64.zip\` | Stage 2 self-hosted + GCC/Clang DDC |
+          | Linux (glibc) | RISC-V 64 (riscv64) | \`zeus-${VERSION}-linux-riscv64.zip\` | Stage 2 self-hosted + GCC/Clang DDC |
+          | Windows (UCRT) | x86_64 | \`zeus-${VERSION}-windows-x86_64.zip\` | Stage 2 self-hosted + DDC |
+          | Windows (UCRT) | ARM64 | \`zeus-${VERSION}-windows-arm64.zip\` | Stage 2 self-hosted + DDC |
+          | WebAssembly | Browser / Node.js | \`zeus-${VERSION}-wasm.zip\` | Emscripten + WASI self-host verified |
+
+          Full per-platform Stage 1A / Stage 2 / Stage 1B-DDC SHA-256 hashes are attached in \`PROVENANCE.txt\`.
+
+          ### Verifying Checksums
+
+          \`\`\`bash
+          # Linux
+          sha256sum -c SHA256SUMS.txt --ignore-missing
+
+          # macOS
+          shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+          \`\`\`
+
+          \`\`\`powershell
+          # Windows (PowerShell)
+          Get-FileHash .\zeus-${VERSION}-windows-x86_64.zip -Algorithm SHA256
+          \`\`\`
+
+          ### Unsigned Binary Notes (macOS & Windows)
+
+          Prebuilt release binaries are currently **not** signed with a paid Apple Developer ID or Windows Authenticode certificate.
+
+          #### macOS (Gatekeeper / \`xattr\` / \`codesign\`)
+          Zeus's built-in Mach-O linker automatically embeds a valid **ad-hoc \`LC_CODE_SIGNATURE\`** (required on Apple Silicon). If you downloaded the \`.zip\` with a web browser (Safari/Chrome/Finder), macOS attaches the \`com.apple.quarantine\` extended attribute and Gatekeeper will block execution on first run. Remove the quarantine attribute after unzipping:
+
+          \`\`\`bash
+          unzip zeus-${VERSION}-darwin-arm64.zip
+          xattr -dr com.apple.quarantine ./zeus-${VERSION}-darwin-arm64
+          \`\`\`
+
+          *(Downloading via \`curl\` or \`gh release download\` does not attach \`com.apple.quarantine\`. If you ever modify the binary locally and need to refresh its ad-hoc signature, run \`codesign --force --sign - ./bin/zeus\`.)*
+
+          #### Windows (SmartScreen / Mark of the Web)
+          If you downloaded the \`.zip\` with a web browser, Windows attaches a Mark of the Web (\`Zone.Identifier\`) stream and **Windows Defender SmartScreen** may show *"Windows protected your PC"* for unsigned \`.exe\` files. Unblock the archive before extracting (or unblock the extracted folder) in PowerShell:
+
+          \`\`\`powershell
+          Unblock-File -Path .\zeus-${VERSION}-windows-*.zip
+          # Or recursively after extracting:
+          Get-ChildItem -Path .\zeus-${VERSION}-windows-* -Recurse | Unblock-File
+          \`\`\`
+
+          Alternatively, in the SmartScreen prompt choose **More info → Run anyway** (or right-click \`zeus.exe\` → **Properties** → check **Unblock**).
+          EOF
+
+      - name: Upload unified release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zeus-${{ needs.resolve-version.outputs.tag }}-release-bundle
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: needs.resolve-version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+          PRERELEASE: ${{ needs.resolve-version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          EXTRA_FLAGS=()
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+          ASSETS=(
+            release-assets/*.zip
+            release-assets/SHA256SUMS.txt
+            release-assets/PROVENANCE.txt
+          )
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
+            gh release edit "${TAG}" --notes-file release-assets/RELEASE_NOTES.md
+          else
+            gh release create "${TAG}" "${ASSETS[@]}" \
+              --title "Zeus ${TAG}" \
+              --notes-file release-assets/RELEASE_NOTES.md \
+              "${EXTRA_FLAGS[@]}"
+          fi

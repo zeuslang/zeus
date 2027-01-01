@@ -23,18 +23,23 @@ STRICT_FLAGS=(
 
 echo "=== [test-simd] 1/4: ARM64 <arm_neon.h> differential, Safe C & hardware codegen ==="
 A64_SRC="${ROOT}/tests/unit/test_simd_arm64.c"
+A64_SYSROOT_FLAGS=()
 if [ "${HOST_OS}" = "Darwin" ]; then
     A64_TARGET="arm64-darwin"
     A64_DOT_FLAGS=()
 else
     A64_TARGET="arm64-linux"
     A64_DOT_FLAGS=(-mdotprod -mfp16)
+    if [ "${HOST_ARCH}" != "aarch64" ] && [ "${HOST_ARCH}" != "arm64" ] && \
+       [ ! -f /usr/include/aarch64-linux-gnu/bits/libc-header-start.h ]; then
+        A64_SYSROOT_FLAGS=(--sysroot=auto)
+    fi
 fi
 
 # Strict C11 compile (-O0, -O2 --verify-ir, and -fsafe-c)
-"${ZEUS}" --target="${A64_TARGET}" ${A64_DOT_FLAGS[@]+"${A64_DOT_FLAGS[@]}"} -O0 "${STRICT_FLAGS[@]}" -c "${A64_SRC}" -o "${OUT_DIR}/neon_o0.o"
-"${ZEUS}" --target="${A64_TARGET}" ${A64_DOT_FLAGS[@]+"${A64_DOT_FLAGS[@]}"} -O2 --verify-ir "${STRICT_FLAGS[@]}" -c "${A64_SRC}" -o "${OUT_DIR}/neon_o2.o"
-"${ZEUS}" --target="${A64_TARGET}" ${A64_DOT_FLAGS[@]+"${A64_DOT_FLAGS[@]}"} -O2 --verify-ir -fsafe-c -c "${A64_SRC}" -o "${OUT_DIR}/neon_safec.o"
+"${ZEUS}" --target="${A64_TARGET}" ${A64_SYSROOT_FLAGS[@]+"${A64_SYSROOT_FLAGS[@]}"} ${A64_DOT_FLAGS[@]+"${A64_DOT_FLAGS[@]}"} -O0 "${STRICT_FLAGS[@]}" -c "${A64_SRC}" -o "${OUT_DIR}/neon_o0.o"
+"${ZEUS}" --target="${A64_TARGET}" ${A64_SYSROOT_FLAGS[@]+"${A64_SYSROOT_FLAGS[@]}"} ${A64_DOT_FLAGS[@]+"${A64_DOT_FLAGS[@]}"} -O2 --verify-ir "${STRICT_FLAGS[@]}" -c "${A64_SRC}" -o "${OUT_DIR}/neon_o2.o"
+"${ZEUS}" --target="${A64_TARGET}" ${A64_SYSROOT_FLAGS[@]+"${A64_SYSROOT_FLAGS[@]}"} ${A64_DOT_FLAGS[@]+"${A64_DOT_FLAGS[@]}"} -O2 --verify-ir -fsafe-c -c "${A64_SRC}" -o "${OUT_DIR}/neon_safec.o"
 
 # Verify real ARM64 NEON instructions in disassembly (LLVM & GNU objdump formats)
 if command -v objdump >/dev/null 2>&1 && objdump -d "${OUT_DIR}/neon_o2.o" > "${OUT_DIR}/neon_o2.asm" 2>/dev/null; then
@@ -130,9 +135,9 @@ fi
 
 echo "=== [test-simd] 4/4: ARM64 <arm_acle.h> (CRC32/CRC32C) & ARMv8 Crypto (AES/SHA-256) ==="
 ACLE_SRC="${ROOT}/tests/unit/test_acle_crypto_arm64.c"
-"${ZEUS}" --target="${A64_TARGET}" -mcrc -mcrypto -O0 "${STRICT_FLAGS[@]}" -c "${ACLE_SRC}" -o "${OUT_DIR}/acle_o0.o"
-"${ZEUS}" --target="${A64_TARGET}" -mcrc -mcrypto -O2 --verify-ir "${STRICT_FLAGS[@]}" -c "${ACLE_SRC}" -o "${OUT_DIR}/acle_o2.o"
-"${ZEUS}" --target="${A64_TARGET}" -mcrc -mcrypto -O2 --verify-ir -fsafe-c -c "${ACLE_SRC}" -o "${OUT_DIR}/acle_safec.o"
+"${ZEUS}" --target="${A64_TARGET}" ${A64_SYSROOT_FLAGS[@]+"${A64_SYSROOT_FLAGS[@]}"} -mcrc -mcrypto -O0 "${STRICT_FLAGS[@]}" -c "${ACLE_SRC}" -o "${OUT_DIR}/acle_o0.o"
+"${ZEUS}" --target="${A64_TARGET}" ${A64_SYSROOT_FLAGS[@]+"${A64_SYSROOT_FLAGS[@]}"} -mcrc -mcrypto -O2 --verify-ir "${STRICT_FLAGS[@]}" -c "${ACLE_SRC}" -o "${OUT_DIR}/acle_o2.o"
+"${ZEUS}" --target="${A64_TARGET}" ${A64_SYSROOT_FLAGS[@]+"${A64_SYSROOT_FLAGS[@]}"} -mcrc -mcrypto -O2 --verify-ir -fsafe-c -c "${ACLE_SRC}" -o "${OUT_DIR}/acle_safec.o"
 
 if command -v objdump >/dev/null 2>&1 && objdump -d "${OUT_DIR}/acle_o2.o" > "${OUT_DIR}/acle_o2.asm" 2>/dev/null; then
     for pat in 'crc32b[[:space:]]' 'crc32h[[:space:]]' 'crc32w[[:space:]]' 'crc32x[[:space:]]' 'crc32cb[[:space:]]' 'crc32ch[[:space:]]' 'crc32cw[[:space:]]' 'crc32cx[[:space:]]' 'aese(\.16b|[[:space:]])' 'aesd(\.16b|[[:space:]])' 'aesmc(\.16b|[[:space:]])' 'aesimc(\.16b|[[:space:]])' 'sha256h(\.4s|[[:space:]])' 'sha256h2(\.4s|[[:space:]])' 'sha256su0(\.4s|[[:space:]])' 'sha256su1(\.4s|[[:space:]])'; do

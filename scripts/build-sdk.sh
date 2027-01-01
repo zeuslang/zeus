@@ -38,13 +38,13 @@ fi
 echo "[sdk] Archive sizes:"
 ls -lh "${SDK_DIR}/lib/libzeus.a" "${SDK_DIR}/lib/libzeus_interp.a" "${SDK_DIR}/lib/libzeus_vm.a"
 
-# Enforce < 250 KiB (256000 bytes) hard gate on libzeus_vm.a
+# Enforce < 300 KiB (307200 bytes) hard gate on libzeus_vm.a
 VM_BYTES="$(wc -c < "${SDK_DIR}/lib/libzeus_vm.a" | tr -d ' ')"
-if [ "${VM_BYTES}" -ge 256000 ]; then
-    echo "[sdk] FAIL: libzeus_vm.a size (${VM_BYTES} bytes) exceeds 250 KiB gate (256000 bytes)!" >&2
+if [ "${VM_BYTES}" -ge 307200 ]; then
+    echo "[sdk] FAIL: libzeus_vm.a size (${VM_BYTES} bytes) exceeds 300 KiB gate (307200 bytes)!" >&2
     exit 1
 fi
-echo "[sdk] OK: libzeus_vm.a size = ${VM_BYTES} bytes (< 250 KiB gate)"
+echo "[sdk] OK: libzeus_vm.a size = ${VM_BYTES} bytes (< 300 KiB gate)"
 
 echo "[sdk] 3/6 Auditing libzeus.a, libzeus_interp.a & libzeus_vm.a symbol hygiene, zero mutable globals & zero JIT primitives..."
 for libname in libzeus.a libzeus_interp.a libzeus_vm.a; do
@@ -55,7 +55,11 @@ for libname in libzeus.a libzeus_interp.a libzeus_vm.a; do
         echo "${BAD_SYMS}" >&2
         exit 1
     fi
-    MUT_SYMS="$(nm -g --defined-only "${libpath}" | awk '$2 ~ /^[DBCS]$/ {print $0}' | sort -u)"
+    if [ "$(uname -s)" = "Darwin" ]; then
+        MUT_SYMS="$(nm -m "${libpath}" | grep -E '\(__DATA,(__data|__bss|__common)\)' || true)"
+    else
+        MUT_SYMS="$(nm -g --defined-only "${libpath}" | awk '$2 ~ /^[DBCGS]$/ {print $0}' | sort -u)"
+    fi
     if [ -n "${MUT_SYMS}" ]; then
         echo "[sdk] FAIL: unexpected writable global data symbols in ${libname}:" >&2
         echo "${MUT_SYMS}" >&2

@@ -49,15 +49,29 @@ One binary and static library (`libzeus.a`, `libzeus_interp.a`, `libzeus_vm.a`) 
 
 ## Quick Start
 
-### 1. Build Zeus
+### 1. Install or Build Zeus
 
-Requires a C11 host compiler (`cc` / `clang` / `gcc`), POSIX shell, and `make`:
+**Prebuilt Self-Hosted Binaries:** Download Stage 2 self-hosted, DDC-verified `.zip` archives (with `lib/zeus/sysroot/` bundled for instant `--sysroot=auto` cross-compilation) for macOS (ARM64/x86_64), Linux (x86_64/ARM64/RISC-V 64), Windows (x86_64/ARM64), and WebAssembly from [GitHub Releases](https://github.com/zeuslang/zeus/releases).
+- **macOS (browser downloads):** Zeus embeds an ad-hoc `LC_CODE_SIGNATURE`, but Gatekeeper quarantines browser-downloaded archives — run `xattr -dr com.apple.quarantine ./zeus-*-darwin-*` after unzipping.
+- **Windows (browser downloads):** Unblock the archive in PowerShell before or after extracting (`Unblock-File -Path .\zeus-*-windows-*.zip`) to avoid SmartScreen prompts for unsigned `.exe` files.
+
+**Build from Source** (zero external dependencies):
 
 ```bash
+# macOS (Xcode CLT) & Linux (gcc or clang + make + bash)
 JOBS=8 make build-release    # Optimized build -> build/release/zeus + build/release/libzeus.a
 JOBS=8 make build            # Debug build     -> build/debug/zeus + build/debug/libzeus.a
 make check                   # Strict C11 warning check across debug, release, and ASan+UBSan
+JOBS=8 bash scripts/release-bootstrap.sh  # Self-hosted Stage 2 + DDC release archive
 ```
+
+```powershell
+# Windows x86_64 & ARM64 (PowerShell + llvm-mingw at C:\llvm-mingw)
+pwsh -File scripts/build_windows.ps1 -Target all -Mode release
+pwsh -File scripts/release_bootstrap_windows.ps1   # Self-hosted Stage 2 + DDC release zip
+```
+
+See [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) for per-OS prerequisites (macOS, Debian/Ubuntu, Fedora, Arch, Windows `llvm-mingw`, RISC-V 64, and Emscripten/WASM) and detailed signing/checksum verification instructions.
 
 ### 2. Compile, Run, or Check with Safe C
 

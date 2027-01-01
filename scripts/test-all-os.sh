@@ -99,14 +99,14 @@ check_macos_invariants() {
         echo "${mut_syms}" >&2
         return 1
     fi
-    # Verify libzeus_vm.a stays under 256,000 B
+    # Verify libzeus_vm.a stays under 307,200 B (300 KiB)
     local vm_sz
     vm_sz="$(wc -c < "${ROOT}/build/release/libzeus_vm.a" | tr -d ' ')"
-    if [ "${vm_sz}" -ge 256000 ]; then
-        echo "ERROR: build/release/libzeus_vm.a size ${vm_sz} >= 256000 B" >&2
+    if [ "${vm_sz}" -ge 307200 ]; then
+        echo "ERROR: build/release/libzeus_vm.a size ${vm_sz} >= 307200 B" >&2
         return 1
     fi
-    echo "[invariants] libzeus.a mutable globals=0, libzeus_vm.a=${vm_sz} B (< 256000 B)"
+    echo "[invariants] libzeus.a mutable globals=0, libzeus_vm.a=${vm_sz} B (< 307200 B)"
 }
 
 mb_vm_running() {

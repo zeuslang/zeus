@@ -3,6 +3,16 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CC="${CC:-cc}"
+CC_DDC="${CC_DDC:-}"
+JOBS="${JOBS:-1}"
+
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
 
 BOOT_A="/tmp/zeus_boot_a"
 BOOT_B="/tmp/zeus_boot_b"
@@ -34,22 +44,39 @@ stage_tree "${BOOT_B}"
 stage_tree "${BOOT_C}"
 stage_tree "${BOOT_D}"
 
-build_with_clang() {
-    local tree_dir="$1"
-    local opt_flag="$2"
-    local out_dir="$3"
-    local out_bin="$4"
+build_with_host_cc() {
+    local host_cc="$1"
+    local tree_dir="$2"
+    local opt_flag="$3"
+    local out_dir="$4"
+    local out_bin="$5"
     mkdir -p "${out_dir}"
     local objs=()
+    local pids=()
     (
         cd "${tree_dir}"
         for src in "${SRCS[@]}"; do
             local obj="${out_dir}/${src//\//_}.o"
-            "${CC}" -std=c11 "${opt_flag}" -DNDEBUG -Wall -Wextra -Werror \
-                -Iinclude -Isrc -c "${src}" -o "${obj}"
             objs+=("${obj}")
+            if [[ "${JOBS}" -gt 1 ]]; then
+                "${host_cc}" -std=c11 "${opt_flag}" -DNDEBUG -Wall -Wextra -Werror \
+                    -Iinclude -Isrc -DZEUS_BUILTIN_INCLUDE_DIR='"/zeus_builtin"' \
+                    -c "${src}" -o "${obj}" &
+                pids+=($!)
+                if [[ "${#pids[@]}" -ge "${JOBS}" ]]; then
+                    for pid in "${pids[@]}"; do wait "${pid}"; done
+                    pids=()
+                fi
+            else
+                "${host_cc}" -std=c11 "${opt_flag}" -DNDEBUG -Wall -Wextra -Werror \
+                    -Iinclude -Isrc -DZEUS_BUILTIN_INCLUDE_DIR='"/zeus_builtin"' \
+                    -c "${src}" -o "${obj}"
+            fi
         done
-        "${CC}" "${objs[@]}" -lm -lpthread -o "${out_bin}"
+        if [[ "${#pids[@]}" -gt 0 ]]; then
+            for pid in "${pids[@]}"; do wait "${pid}"; done
+        fi
+        "${host_cc}" "${objs[@]}" -lm -lpthread -o "${out_bin}"
     )
 }
 
@@ -60,23 +87,44 @@ build_with_zeus() {
     local out_bin="$4"
     mkdir -p "${out_dir}"
     local objs=()
+    local pids=()
     (
         cd "${tree_dir}"
         for src in "${SRCS[@]}"; do
             local obj="${out_dir}/${src//\//_}.o"
-            LC_ALL=C TZ=UTC "${compiler}" -O2 -DNDEBUG -Wall -Wextra -Wconversion -Werror \
-                -Iinclude -Isrc -c "${src}" -o "${obj}"
             objs+=("${obj}")
+            if [[ "${JOBS}" -gt 1 ]]; then
+                LC_ALL=C TZ=UTC "${compiler}" -O2 -DNDEBUG -Wall -Wextra -Wconversion -Werror \
+                    -Iinclude -Isrc -DZEUS_BUILTIN_INCLUDE_DIR='"/zeus_builtin"' \
+                    -c "${src}" -o "${obj}" &
+                pids+=($!)
+                if [[ "${#pids[@]}" -ge "${JOBS}" ]]; then
+                    for pid in "${pids[@]}"; do wait "${pid}"; done
+                    pids=()
+                fi
+            else
+                LC_ALL=C TZ=UTC "${compiler}" -O2 -DNDEBUG -Wall -Wextra -Wconversion -Werror \
+                    -Iinclude -Isrc -DZEUS_BUILTIN_INCLUDE_DIR='"/zeus_builtin"' \
+                    -c "${src}" -o "${obj}"
+            fi
         done
+        if [[ "${#pids[@]}" -gt 0 ]]; then
+            for pid in "${pids[@]}"; do wait "${pid}"; done
+        fi
         LC_ALL=C TZ=UTC "${compiler}" "${objs[@]}" -lm -lpthread -o "${out_bin}"
     )
 }
 
 echo "[bootstrap-ddc] Stage 1A: building with host ${CC} -O2 in ${BOOT_A}..."
-build_with_clang "${BOOT_A}/tree" "-O2" "${BOOT_A}/obj_o2" "${BOOT_A}/zeus"
+build_with_host_cc "${CC}" "${BOOT_A}/tree" "-O2" "${BOOT_A}/obj_o2" "${BOOT_A}/zeus"
 
-echo "[bootstrap-ddc] Stage 1B (DDC): building with host ${CC} -O0 in ${BOOT_A}..."
-build_with_clang "${BOOT_A}/tree" "-O0" "${BOOT_A}/obj_o0" "${BOOT_A}/zeus_o0"
+if [[ -n "${CC_DDC}" ]]; then
+    echo "[bootstrap-ddc] Stage 1B (DDC): building with diverse host ${CC_DDC} -O2 in ${BOOT_A}..."
+    build_with_host_cc "${CC_DDC}" "${BOOT_A}/tree" "-O2" "${BOOT_A}/obj_ddc" "${BOOT_A}/zeus_ddc"
+else
+    echo "[bootstrap-ddc] Stage 1B (DDC): building with host ${CC} -O0 in ${BOOT_A}..."
+    build_with_host_cc "${CC}" "${BOOT_A}/tree" "-O0" "${BOOT_A}/obj_ddc" "${BOOT_A}/zeus_ddc"
+fi
 
 echo "[bootstrap-ddc] Stage 2: building ${NSRCS} sources with Stage 1A in ${BOOT_B}..."
 build_with_zeus "${BOOT_A}/zeus" "${BOOT_B}/tree" "${BOOT_B}/obj" "${BOOT_B}/zeus"
@@ -84,12 +132,12 @@ build_with_zeus "${BOOT_A}/zeus" "${BOOT_B}/tree" "${BOOT_B}/obj" "${BOOT_B}/zeu
 echo "[bootstrap-ddc] Stage 3: building ${NSRCS} sources with Stage 2 in ${BOOT_C}..."
 build_with_zeus "${BOOT_B}/zeus" "${BOOT_C}/tree" "${BOOT_C}/obj" "${BOOT_C}/zeus"
 
-echo "[bootstrap-ddc] Stage 2-DDC: building ${NSRCS} sources with Stage 1B (-O0 seed) in ${BOOT_D}..."
-build_with_zeus "${BOOT_A}/zeus_o0" "${BOOT_D}/tree" "${BOOT_D}/obj" "${BOOT_D}/zeus"
+echo "[bootstrap-ddc] Stage 2-DDC: building ${NSRCS} sources with Stage 1B (diverse seed) in ${BOOT_D}..."
+build_with_zeus "${BOOT_A}/zeus_ddc" "${BOOT_D}/tree" "${BOOT_D}/obj" "${BOOT_D}/zeus"
 
-SHA_S2="$(shasum -a 256 "${BOOT_B}/zeus" | awk '{print $1}')"
-SHA_S3="$(shasum -a 256 "${BOOT_C}/zeus" | awk '{print $1}')"
-SHA_DDC="$(shasum -a 256 "${BOOT_D}/zeus" | awk '{print $1}')"
+SHA_S2="$(sha256_file "${BOOT_B}/zeus")"
+SHA_S3="$(sha256_file "${BOOT_C}/zeus")"
+SHA_DDC="$(sha256_file "${BOOT_D}/zeus")"
 
 echo "[bootstrap-ddc] Stage 2     SHA-256: ${SHA_S2}"
 echo "[bootstrap-ddc] Stage 3     SHA-256: ${SHA_S3}"

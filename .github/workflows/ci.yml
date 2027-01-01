@@ -1,0 +1,327 @@
+name: CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      sysroot_ref:
+        description: 'Git ref of zeuslang/zeus_sysroot to use for sysroot & cross-target tests'
+        required: false
+        default: 'main'
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  LLVM_MINGW_TAG: "20251216"
+
+jobs:
+  unix:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS ARM64 (darwin-arm64)
+            runner: macos-15
+            target_name: darwin-arm64
+            os_kind: darwin
+            cc: clang
+            cc_ddc: ""
+            ref_cc: clang
+          - name: macOS x86_64 (darwin-x86_64)
+            runner: macos-15-intel
+            target_name: darwin-x86_64
+            os_kind: darwin
+            cc: clang
+            cc_ddc: ""
+            ref_cc: clang
+          - name: Linux x86_64 (linux-x86_64)
+            runner: ubuntu-24.04
+            target_name: linux-x86_64
+            os_kind: linux
+            cc: gcc
+            cc_ddc: clang
+            ref_cc: clang
+          - name: Linux ARM64 (linux-arm64)
+            runner: ubuntu-24.04-arm
+            target_name: linux-arm64
+            os_kind: linux
+            cc: gcc
+            cc_ddc: clang
+            ref_cc: clang
+    steps:
+      - name: Checkout zeus
+        uses: actions/checkout@v4
+
+      - name: Checkout zeus_sysroot
+        uses: actions/checkout@v4
+        with:
+          repository: zeuslang/zeus_sysroot
+          ref: ${{ inputs.sysroot_ref || 'main' }}
+          path: zeus_sysroot
+
+      - name: Install Linux toolchain
+        if: matrix.os_kind == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld binutils
+
+      - name: Environment doctor
+        run: CC=${{ matrix.cc }} make doctor
+
+      - name: Strict C11 build check (debug, release, san)
+        run: JOBS=4 CC=${{ matrix.cc }} make check
+
+      - name: Core verification suite (unit, diag, diff, ABI, SIMD, JIT)
+        run: CC=${{ matrix.cc }} REF_CC=${{ matrix.ref_cc }} make test
+
+      - name: Interpreter, Safe C, C23, and UBSan suites
+        run: |
+          CC=${{ matrix.cc }} REF_CC=${{ matrix.ref_cc }} make test-interp
+          CC=${{ matrix.cc }} REF_CC=${{ matrix.ref_cc }} SAFECC="" make test-safec
+          CC=${{ matrix.cc }} REF_CC=${{ matrix.ref_cc }} make test-c23
+          CC=${{ matrix.cc }} REF_CC=${{ matrix.ref_cc }} make test-ubsan
+
+      - name: Enable ptrace / DevToolsSecurity for native DAP & CLI debugger attach tests
+        run: |
+          if [ "${{ matrix.os_kind }}" = "linux" ]; then
+            sudo sysctl -w kernel.yama.ptrace_scope=0 || true
+          elif [ "${{ matrix.os_kind }}" = "darwin" ]; then
+            sudo DevToolsSecurity -enable || true
+          fi
+
+      - name: LSP, DAP, CLI debugger, and SDK verification
+        run: |
+          JOBS=4 CC=${{ matrix.cc }} make test-lsp test-dap test-debug
+          JOBS=4 CC=${{ matrix.cc }} make sdk
+
+      - name: 3-stage self-hosting fixpoint + DWARF dogfooding (make bootstrap)
+        run: CC=${{ matrix.cc }} make bootstrap
+
+      - name: Double-build DDC fixpoint + self-hosted static libraries verification
+        env:
+          CC: ${{ matrix.cc }}
+          CC_DDC: ${{ matrix.cc_ddc }}
+          TARGET_NAME: ${{ matrix.target_name }}
+          JOBS: 4
+          SKIP_PACKAGE: 1
+        run: bash scripts/release-bootstrap.sh
+
+  linux-sanitizers:
+    name: Linux x86_64 Sanitizers & Security (ASan/UBSan/LSan/TSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout zeus
+        uses: actions/checkout@v4
+
+      - name: Checkout zeus_sysroot
+        uses: actions/checkout@v4
+        with:
+          repository: zeuslang/zeus_sysroot
+          ref: ${{ inputs.sysroot_ref || 'main' }}
+          path: zeus_sysroot
+
+      - name: Install clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld binutils
+
+      - name: Build ASan + UBSan + Release
+        run: |
+          JOBS=4 CC=gcc make build-san
+          JOBS=4 CC=gcc make build-release
+
+      - name: Run full ASan + UBSan + LSan suite
+        run: CC=gcc REF_CC=clang make test-san
+
+      - name: Run security, TSan, W^X soak, and reproducibility suite
+        run: CC=gcc REF_CC=clang make test-security
+
+  windows:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x86_64 (windows-x86_64)
+            runner: windows-2025
+            target_name: windows-x86_64
+            mingw_arch: x86_64
+          - name: Windows ARM64 (windows-arm64)
+            runner: windows-11-arm
+            target_name: windows-arm64
+            mingw_arch: aarch64
+    steps:
+      - name: Checkout zeus
+        uses: actions/checkout@v4
+
+      - name: Checkout zeus_sysroot
+        uses: actions/checkout@v4
+        with:
+          repository: zeuslang/zeus_sysroot
+          ref: ${{ inputs.sysroot_ref || 'main' }}
+          path: zeus_sysroot
+
+      - name: Cache llvm-mingw (${{ matrix.mingw_arch }})
+        id: cache-mingw
+        uses: actions/cache@v4
+        with:
+          path: C:\llvm-mingw
+          key: llvm-mingw-${{ env.LLVM_MINGW_TAG }}-ucrt-${{ matrix.mingw_arch }}
+
+      - name: Install llvm-mingw (${{ matrix.mingw_arch }})
+        if: steps.cache-mingw.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $tag = "${{ env.LLVM_MINGW_TAG }}"
+          $arch = "${{ matrix.mingw_arch }}"
+          $name = "llvm-mingw-$tag-ucrt-$arch"
+          $zip = "$env:RUNNER_TEMP\$name.zip"
+          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/$tag/$name.zip"
+          Write-Host "Downloading $url ..."
+          curl.exe -fsSL -o $zip $url
+          if (Test-Path C:\llvm-mingw) { Remove-Item -Recurse -Force C:\llvm-mingw }
+          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+          Move-Item "$env:RUNNER_TEMP\$name" C:\llvm-mingw
+          Remove-Item -Force $zip
+
+      - name: Add llvm-mingw to PATH
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\llvm-mingw\bin"
+          C:\llvm-mingw\bin\clang.exe --version
+
+      - name: Build Debug & Release (strict C11 -Werror)
+        shell: pwsh
+        run: |
+          pwsh -File scripts/build_windows.ps1 -Target all -Mode debug
+          pwsh -File scripts/build_windows.ps1 -Target all -Mode release
+
+      - name: Run Windows E2E test suite (pe_link, corpus diff, Safe C, ABI)
+        shell: pwsh
+        run: pwsh -File scripts/test_windows.ps1 -ZeusExe build\release\zeus.exe
+
+      - name: Double-build 3-stage self-hosting fixpoint + DDC + self-hosted libs
+        shell: pwsh
+        run: pwsh -File scripts/release_bootstrap_windows.ps1 -TargetName ${{ matrix.target_name }} -SkipPackage
+
+  riscv64:
+    name: Linux RISC-V 64 (riscv64-linux via QEMU)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install RISC-V 64 cross toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user binutils-riscv64-linux-gnu
+
+      - name: Build host Zeus
+        run: JOBS=4 CC=clang make build-release
+
+      - name: Run RISC-V 64 corpus differential & ABI interop tests under qemu-riscv64
+        run: |
+          set -euo pipefail
+          ZEUS=./build/release/zeus
+          OUT=/tmp/zeus_rv64_ci
+          rm -rf "${OUT}" && mkdir -p "${OUT}"
+          SYSINC="-isystem /usr/riscv64-linux-gnu/include"
+          QEMU="qemu-riscv64 -L /usr/riscv64-linux-gnu"
+
+          for tc in tests/corpus/*.c; do
+            name="$(basename "${tc}" .c)"
+            ref_bin="${OUT}/${name}_ref"
+            ref_out="${OUT}/${name}_ref.out"
+            riscv64-linux-gnu-gcc -std=c11 -O2 -ffp-contract=off "${tc}" -lm -lpthread -latomic -o "${ref_bin}" 2>/dev/null || \
+              riscv64-linux-gnu-gcc -std=c11 -O2 -ffp-contract=off "${tc}" -lm -lpthread -o "${ref_bin}"
+            set +e
+            ${QEMU} "${ref_bin}" > "${ref_out}"
+            ref_rc=$?
+            set -e
+
+            for opt in -O0 -O1 -O2; do
+              obj="${OUT}/${name}_${opt#-}.o"
+              bin_gcc="${OUT}/${name}_${opt#-}_gcc"
+              out_gcc="${OUT}/${name}_${opt#-}_gcc.out"
+              "${ZEUS}" --target=riscv64-linux ${SYSINC} "${opt}" --verify-ir -c "${tc}" -o "${obj}"
+              riscv64-linux-gnu-gcc "${obj}" -lm -lpthread -o "${bin_gcc}"
+              set +e
+              ${QEMU} "${bin_gcc}" > "${out_gcc}"
+              gcc_rc=$?
+              set -e
+              if [ "${gcc_rc}" -ne "${ref_rc}" ] || ! diff -u "${ref_out}" "${out_gcc}"; then
+                echo "FAIL riscv64 ${name} (${opt}) rc=${gcc_rc} vs ${ref_rc}" >&2
+                exit 1
+              fi
+            done
+
+            if [ "${name}" != "21_long_double_abi" ]; then
+              bin_pie="${OUT}/${name}_pie"
+              out_pie="${OUT}/${name}_pie.out"
+              "${ZEUS}" --target=riscv64-linux ${SYSINC} -O2 --verify-ir "${tc}" -lm -lpthread -o "${bin_pie}"
+              set +e
+              ${QEMU} "${bin_pie}" > "${out_pie}"
+              pie_rc=$?
+              set -e
+              if [ "${pie_rc}" -ne "${ref_rc}" ] || ! diff -u "${ref_out}" "${out_pie}"; then
+                echo "FAIL riscv64 ${name} (-O2 elf_link) rc=${pie_rc} vs ${ref_rc}" >&2
+                exit 1
+              fi
+            fi
+          done
+
+          for opt in -O0 -O1 -O2; do
+            "${ZEUS}" --target=riscv64-linux ${SYSINC} "${opt}" --verify-ir -c tests/abi/abi_zeus.c -o "${OUT}/abi_zeus_${opt#-}.o"
+            riscv64-linux-gnu-gcc -std=c11 -O2 -c tests/abi/abi_clang.c -o "${OUT}/abi_gcc.o"
+            riscv64-linux-gnu-gcc "${OUT}/abi_gcc.o" "${OUT}/abi_zeus_${opt#-}.o" -o "${OUT}/abi_${opt#-}"
+            ${QEMU} "${OUT}/abi_${opt#-}"
+          done
+          echo "[ci-riscv64] ALL corpus & ABI tests passed!"
+
+      - name: Double-build 3-stage self-hosting fixpoint + DDC on RISC-V 64
+        env:
+          CC: clang
+          CC_DDC: gcc
+          AR: riscv64-linux-gnu-ar
+          TARGET_NAME: linux-riscv64
+          ZEUS_TARGET: riscv64-linux
+          EMU: "qemu-riscv64 -L /usr/riscv64-linux-gnu"
+          CROSS_SYSINC: "-isystem /usr/riscv64-linux-gnu/include"
+          JOBS: 4
+          SKIP_PACKAGE: 1
+        run: bash scripts/release-bootstrap.sh
+
+  wasm:
+    name: WebAssembly (WASM32/64 + WASI Self-Host + Emscripten CLI)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Wasmtime
+        uses: bytecodealliance/actions/wasmtime/setup@v1
+
+      - name: Setup Emscripten
+        uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: latest
+
+      - name: Build host Zeus
+        run: JOBS=4 make build-release
+
+      - name: Run WASM32/64 + WASI P1/P2 + Component Model tests
+        run: MODE=release make test-wasm
+
+      - name: Run libzeus WASM32 self-hosting test
+        run: make test-wasm-selfhost
+
+      - name: Build Zeus CLI + libzeus to WebAssembly via emcc and run smoke tests
+        run: JOBS=4 make wasm

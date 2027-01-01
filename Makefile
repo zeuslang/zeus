@@ -5,7 +5,7 @@ BUILD_DIR := $(ROOT)/build
 CC ?= cc
 PREFIX ?= /usr/local
 DESTDIR ?=
-ZEUS_VERSION := 1.0.0
+ZEUS_VERSION := $(shell grep ZEUS_VERSION_STRING "$(ROOT)/include/zeus.h" | cut -d'"' -f2)
 ifeq ($(shell uname -s),Darwin)
 export MACOSX_DEPLOYMENT_TARGET ?= 15.0
 endif
@@ -114,8 +114,13 @@ install: build-release
 	cp "$(BUILD_DIR)/release/zeus" "$(DESTDIR)$(PREFIX)/bin/zeus"
 	chmod 755 "$(DESTDIR)$(PREFIX)/bin/zeus"
 	cp "$(BUILD_DIR)/release/libzeus.a" "$(DESTDIR)$(PREFIX)/lib/libzeus.a"
+	cp "$(BUILD_DIR)/release/libzeus_interp.a" "$(DESTDIR)$(PREFIX)/lib/libzeus_interp.a"
+	cp "$(BUILD_DIR)/release/libzeus_vm.a" "$(DESTDIR)$(PREFIX)/lib/libzeus_vm.a"
 	cp "$(ROOT)/include/zeus.h" "$(DESTDIR)$(PREFIX)/include/zeus.h"
+	cp "$(ROOT)/include/zeus_repl.h" "$(DESTDIR)$(PREFIX)/include/zeus_repl.h"
 	cp "$(ROOT)/include/zeus_builtin/"*.h "$(DESTDIR)$(PREFIX)/include/zeus_builtin/"
+	rm -rf "$(DESTDIR)$(PREFIX)/include/zeus_wasi"
+	cp -R "$(ROOT)/include/zeus_wasi" "$(DESTDIR)$(PREFIX)/include/zeus_wasi"
 	cp "$(ROOT)/docs/zeus.1" "$(DESTDIR)$(PREFIX)/share/man/man1/zeus.1"
 	printf '%s\n' \
 		'prefix=$(PREFIX)' \
@@ -135,8 +140,12 @@ install: build-release
 uninstall:
 	rm -f "$(DESTDIR)$(PREFIX)/bin/zeus"
 	rm -f "$(DESTDIR)$(PREFIX)/lib/libzeus.a"
+	rm -f "$(DESTDIR)$(PREFIX)/lib/libzeus_interp.a"
+	rm -f "$(DESTDIR)$(PREFIX)/lib/libzeus_vm.a"
 	rm -f "$(DESTDIR)$(PREFIX)/include/zeus.h"
+	rm -f "$(DESTDIR)$(PREFIX)/include/zeus_repl.h"
 	rm -rf "$(DESTDIR)$(PREFIX)/include/zeus_builtin"
+	rm -rf "$(DESTDIR)$(PREFIX)/include/zeus_wasi"
 	rm -f "$(DESTDIR)$(PREFIX)/lib/pkgconfig/libzeus.pc"
 	rm -f "$(DESTDIR)$(PREFIX)/share/man/man1/zeus.1"
 
