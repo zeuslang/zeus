@@ -354,9 +354,10 @@ void *realloc(void *ptr, size_t size) {
 void exit(int status) { proc_exit((int32_t)status); }
 void abort(void) { proc_exit(134); }
 
-void __wasi_assert_fail(const char *expr, const char *file, int line) {
+_Noreturn void __wasi_assert_fail(const char *expr, const char *file, int line) {
     fprintf(stderr, "Assertion failed: %s (%s:%d)\n", expr, file, line);
     abort();
+    for (;;) {}
 }
 
 void __zeus_ubsan_fail(const char *file, uint32_t line, const char *kind) {

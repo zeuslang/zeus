@@ -434,6 +434,7 @@ void cpp_init_predefined(CppState *cpp) {
         case ZEUS_OS_WINDOWS:
             cpp_define_simple_num(cpp, "_WIN32", "1");
             cpp_define_simple_num(cpp, "__SEH__", "1");
+            cpp_define_simple_num(cpp, "__USE_MINGW_SETJMP_NON_SEH", "1");
             cpp_define_str(cpp, "WINPTHREADS_INLINE", "inline");
             cpp_define_str(cpp, "WINPTHREADS_ALWAYS_INLINE", "inline");
             if (t->ptr_size == 8u) {

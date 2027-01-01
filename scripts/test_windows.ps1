@@ -141,11 +141,19 @@ foreach ($f in $corpus) {
     }
 
     $interpExtra = @()
-    if ($base -eq "62_x86_64_cpuid_and_o0_fast") { $interpExtra = @("-DZEUS_SKIP_CPUID") }
-    elseif ($base -eq "68_campaign20_eco7_opt") { $interpExtra = @("-U__ARM_NEON") }
+    $interpRefOut = $refOut
+    if ($base -eq "62_x86_64_cpuid_and_o0_fast") {
+        $interpExtra = @("-DZEUS_SKIP_CPUID")
+    } elseif ($base -eq "68_campaign20_eco7_opt") {
+        $interpExtra = @("-U__ARM_NEON")
+        $refNoNeonExe = Join-Path $OutDir "diff/${base}_clang_noneon.exe"
+        & $CcBin -std=c11 -w -ffp-contract=off -O1 -U__ARM_NEON "-Wl,--stack,8388608" $f.FullName -o $refNoNeonExe
+        if ($LASTEXITCODE -ne 0) { throw "clang -U__ARM_NEON failed on $base" }
+        $interpRefOut = (& $refNoNeonExe) -join "`n"
+    }
     $interpOut = (& $ZeusExe -O2 --verify-ir @interpExtra -run-interp $f.FullName) -join "`n"
-    if ($LASTEXITCODE -ne 0 -or $interpOut -ne $refOut) {
-        throw "FAIL interp -O2 on ${base}: got '$interpOut' != ref '$refOut'"
+    if ($LASTEXITCODE -ne 0 -or $interpOut -ne $interpRefOut) {
+        throw "FAIL interp -O2 on ${base}: got '$interpOut' != ref '$interpRefOut'"
     }
     $passed++
 }

@@ -117,7 +117,7 @@ static uint64_t nat_to_link(const NatSession *s, uint64_t rt_addr) {
 }
 
 static uint64_t nat_strip_pac(DbgArch arch, uint64_t addr) {
-    if (arch == DBG_ARCH_ARM64) { return addr & 0x0000ffffffffffffULL; }
+    if (arch == DBG_ARCH_ARM64) { return addr & 0x00007fffffffffffULL; }
     return addr;
 }
 

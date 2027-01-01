@@ -750,6 +750,7 @@ SC_OS_CONTRACT(__errno_location,                0u,                      SC_OS_A
 SC_OS_CONTRACT(_errno,                          0u,                      SC_OS_ALLOW)
 SC_OS_CONTRACT(__assert_rtn,                    0u,                      SC_OS_ALLOW)
 SC_OS_CONTRACT(__assert_fail,                   0u,                      SC_OS_ALLOW)
+SC_OS_CONTRACT(__wasi_assert_fail,              0u,                      SC_OS_ALLOW)
 SC_OS_CONTRACT(setlocale,                       (1u << 1),               SC_OS_ALLOW)
 SC_OS_CONTRACT(localeconv,                      0u,                      SC_OS_ALLOW)
 SC_OS_CONTRACT(feclearexcept,                   0u,                      SC_OS_ALLOW)

@@ -440,7 +440,7 @@ static void test_sysroot_cli_e2e(const char *tmp_dir, const char *sysroot_dir) {
     };
     for (size_t i = 0u; i < 3u; i++) {
         char out_p[512];
-        char cmd[2048];
+        char cmd[4096];
         (void)snprintf(out_p, sizeof(out_p), "%s/%s", tmp_dir, musl_cases[i].out_name);
         (void)snprintf(cmd, sizeof(cmd),
                        "ZEUS_CACHE_DIR=\"%s\" \"%s\" --target=%s --sysroot=\"%s\" \"%s\" -o \"%s\"",
@@ -463,7 +463,7 @@ static void test_sysroot_cli_e2e(const char *tmp_dir, const char *sysroot_dir) {
     };
     for (size_t i = 0u; i < 2u; i++) {
         char out_p[512];
-        char cmd[2048];
+        char cmd[4096];
         (void)snprintf(out_p, sizeof(out_p), "%s/%s", tmp_dir, win_cases[i].out_name);
         (void)snprintf(cmd, sizeof(cmd),
                        "ZEUS_CACHE_DIR=\"%s\" \"%s\" --target=%s --sysroot=\"%s\" \"%s\" -ld3d11 -o \"%s\"",
@@ -697,7 +697,7 @@ static void test_tier3_cli_e2e(const char *tmp_dir, const char *sysroot_dir) {
     };
     for (size_t i = 0u; i < 2u; i++) {
         char out_p[512];
-        char cmd[2048];
+        char cmd[4096];
         (void)snprintf(out_p, sizeof(out_p), "%s/%s", tmp_dir, glibc_cases[i].out_name);
         (void)snprintf(cmd, sizeof(cmd),
                        "ZEUS_CACHE_DIR=\"%s\" \"%s\" --target=%s --sysroot=\"%s\" \"%s\" -lm -o \"%s\"",
@@ -718,7 +718,7 @@ static void test_tier3_cli_e2e(const char *tmp_dir, const char *sysroot_dir) {
     };
     for (size_t i = 0u; i < 2u; i++) {
         char out_p[512];
-        char cmd[2048];
+        char cmd[4096];
         (void)snprintf(out_p, sizeof(out_p), "%s/%s", tmp_dir, darwin_cases[i].out_name);
         (void)snprintf(cmd, sizeof(cmd),
                        "SDKROOT=/nonexistent ZEUS_CACHE_DIR=\"%s\" \"%s\" --target=%s --sysroot=\"%s\" \"%s\" -framework CoreFoundation -o \"%s\"",
@@ -922,7 +922,7 @@ static void test_c19_regressions(const char *tmp_dir, const char *sysroot_dir) {
                "C19 M1: optional libc_nonshared skips quietly when source absent");
 
         /* CLI E2E: stat/fstat/lstat + atexit/at_quick_exit/pthread_atfork link with ZERO manual CRT flags */
-        char ns_src[512], bin_28[512], bin_36[512], bin_x64[512], cmd[2048];
+        char ns_src[512], bin_28[512], bin_36[512], bin_x64[512], cmd[4096];
         (void)snprintf(ns_src, sizeof(ns_src), "%s/c19_nonshared_app.c", tmp_dir);
         (void)snprintf(bin_28, sizeof(bin_28), "%s/c19_ns_a64_28", tmp_dir);
         (void)snprintf(bin_36, sizeof(bin_36), "%s/c19_ns_a64_36", tmp_dir);
@@ -991,7 +991,7 @@ static void test_c19_regressions(const char *tmp_dir, const char *sysroot_dir) {
 
     /* M2 (BUG-04): target-aware wchar_t / __WCHAR_TYPE__ / __SIZEOF_WCHAR_T__ + musl headers */
     {
-        char wsrc[512], wobj[512], cmd[2048];
+        char wsrc[512], wobj[512], cmd[4096];
         (void)snprintf(wsrc, sizeof(wsrc), "%s/c19_wchar_abi.c", tmp_dir);
         (void)snprintf(wobj, sizeof(wobj), "%s/c19_wchar_abi.o", tmp_dir);
 
@@ -1395,7 +1395,7 @@ static void test_symlink_self_exe_discovery(const char *tmp_dir, const char *sys
                            "int main(void) { puts(\"sym-ok\"); return 0; }\n"),
            "write symlink musl test C source");
 
-    char cmd[2048];
+    char cmd[4096];
     (void)snprintf(cmd, sizeof(cmd),
                    "cd /tmp && env -u ZEUS_SYSROOT \"%s\" --target=x86_64-linux-musl \"%s\" -o \"%s\"",
                    sym_bin, src_path, out1);

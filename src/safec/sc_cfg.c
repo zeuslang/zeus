@@ -230,6 +230,7 @@ static bool sc_name_is_noreturn(const char *n) {
     if (n == NULL) { return false; }
     return strcmp(n, "__assert_rtn") == 0 ||
            strcmp(n, "__assert_fail") == 0 ||
+           strcmp(n, "__wasi_assert_fail") == 0 ||
            strcmp(n, "__assert_perror_fail") == 0 ||
            strcmp(n, "_wassert") == 0 ||
            strcmp(n, "_assert") == 0 ||

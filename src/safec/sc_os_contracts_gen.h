@@ -195,6 +195,7 @@ static const ZeusSafeCOsContract k_zeus_safec_os_contracts[] = {
     {"__stdoutp", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
     {"__tolower", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
     {"__toupper", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
+    {"__wasi_assert_fail", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
     {"__wasi_fpclassify", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
     {"__wasi_isfinite", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
     {"__wasi_isinf", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
