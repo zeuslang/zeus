@@ -438,6 +438,10 @@ bool zeus_x64_emit_inst_term(X64FnGen *g, uint32_t cur, uint32_t bi,
                             }
                         }
                     }
+                } else if (ra->sysv_eb[0] == 2u && ra->sysv_eb[1] == 3u) {
+                    if (!x64_movdqu_load(b, X64_XMM0, X64_RBP, -g->scratch16_off)) {
+                        return false;
+                    }
                 } else {
                     if (!x64_load_mem(b, 8u, false, X64_RAX, X64_RBP, -g->scratch16_off)) {
                         return false;

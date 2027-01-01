@@ -2005,7 +2005,10 @@ uint32_t lower_call_general(IrBuilder *b, const ZeusExpr *e, ZeusIrType ty,
         }
         for (uint32_t i = 0u; i < n; i++) {
             arg_abis[i] = zeus_classify_abi_type(e->call.args[i]->type, b->target);
-            if (arg_abis[i].kind == ABI_STRUCT_INDIRECT) {
+            bool win_ptr_arg = (b->target->abi == ZEUS_ABI_X86_64_WIN64 &&
+                                arg_abis[i].kind == ABI_STRUCT_REGS &&
+                                arg_abis[i].sysv_eb[0] == 2u && arg_abis[i].sysv_eb[1] == 3u);
+            if (arg_abis[i].kind == ABI_STRUCT_INDIRECT || win_ptr_arg) {
                 /* Caller makes a copy so callee mutating by-value struct never alters caller */
                 uint32_t src = lower_expr(b, e->call.args[i]);
                 uint32_t copy_slot = emit_alloca_entry(b, e->call.args[i]->type->size,
@@ -4685,7 +4688,10 @@ uint32_t lower_expr(IrBuilder *b, const ZeusExpr *e) {
             uint32_t pack_slot = ZEUS_IR_NONE;
             uint64_t va_meta = e->type->size;
             if (is_mv) {
-                if (vabi.kind == ABI_STRUCT_INDIRECT &&
+                bool win_ptr_va = (b->target->abi == ZEUS_ABI_X86_64_WIN64 &&
+                                   vabi.kind == ABI_STRUCT_REGS &&
+                                   vabi.sysv_eb[0] == 2u && vabi.sysv_eb[1] == 3u);
+                if ((vabi.kind == ABI_STRUCT_INDIRECT || win_ptr_va) &&
                     b->target->abi != ZEUS_ABI_X86_64_SYSV &&
                     !zeus_arch_is_wasm(b->target->arch)) {
                     /* ARM64 / Win64 / RV64: >16B struct passed by hidden 8-byte pointer in vararg slot */

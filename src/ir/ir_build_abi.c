@@ -372,6 +372,12 @@ ZeusAbiType zeus_classify_abi_type(const ZeusType *ty, const ZeusTarget *target)
                 res.kind = ABI_STRUCT_REGS;
                 res.sysv_eb[0] = 1u;
                 res.sysv_eb[1] = 1u;
+            } else if (target->abi == ZEUS_ABI_X86_64_WIN64) {
+                /* Win64 x86_64 (MinGW/Clang/GCC): __int128 is passed indirectly by pointer
+                 * and returned in XMM0 (128-bit SSE register). */
+                res.kind = ABI_STRUCT_REGS;
+                res.sysv_eb[0] = 2u;
+                res.sysv_eb[1] = 3u;
             } else if (target->arch == ZEUS_ARCH_ARM64 || target->arch == ZEUS_ARCH_RISCV64) {
                 res.kind = ABI_STRUCT_REGS;
             } else {

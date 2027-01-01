@@ -46,7 +46,8 @@ uint32_t zeus_x64_compute_arg_locs(const ZeusTarget *target, bool has_sret,
                     loc.stack_off = stk;
                     stk += 8u;
                 }
-            } else if (a->kind == ABI_STRUCT_REGS) {
+            } else if (a->kind == ABI_STRUCT_REGS &&
+                       !(a->sysv_eb[0] == 2u && a->sysv_eb[1] == 3u)) {
                 loc.size = a->size;
                 if (slot < 4u) {
                     ngp++;
@@ -1397,6 +1398,11 @@ bool zeus_x64_emit_inst_va_call(X64FnGen *g, uint32_t cur) {
                                 }
                             }
                         }
+                    }
+                } else if (ra->sysv_eb[0] == 2u && ra->sysv_eb[1] == 3u) {
+                    if (!x64_movdqu_store(b, X64_XMM0, X64_RBP, -g->scratch16_off)) {
+                        if (clocs != clocs_buf) { free(clocs); }
+                        return false;
                     }
                 } else {
                     if (!x64_store_mem(b, 8u, X64_RAX, X64_RBP, -g->scratch16_off)) {

@@ -38,13 +38,20 @@ fi
 echo "[sdk] Archive sizes:"
 ls -lh "${SDK_DIR}/lib/libzeus.a" "${SDK_DIR}/lib/libzeus_interp.a" "${SDK_DIR}/lib/libzeus_vm.a"
 
-# Enforce < 300 KiB (307200 bytes) hard gate on libzeus_vm.a
+# Enforce hard size gate on libzeus_vm.a (< 300 KiB on Darwin; < 360 KiB on Linux ELF with -fPIC + .eh_frame)
 VM_BYTES="$(wc -c < "${SDK_DIR}/lib/libzeus_vm.a" | tr -d ' ')"
-if [ "${VM_BYTES}" -ge 307200 ]; then
-    echo "[sdk] FAIL: libzeus_vm.a size (${VM_BYTES} bytes) exceeds 300 KiB gate (307200 bytes)!" >&2
+if [ "$(uname -s)" = "Darwin" ]; then
+    VM_GATE=307200
+    VM_GATE_LABEL="300 KiB"
+else
+    VM_GATE=368640
+    VM_GATE_LABEL="360 KiB"
+fi
+if [ "${VM_BYTES}" -ge "${VM_GATE}" ]; then
+    echo "[sdk] FAIL: libzeus_vm.a size (${VM_BYTES} bytes) exceeds ${VM_GATE_LABEL} gate (${VM_GATE} bytes)!" >&2
     exit 1
 fi
-echo "[sdk] OK: libzeus_vm.a size = ${VM_BYTES} bytes (< 300 KiB gate)"
+echo "[sdk] OK: libzeus_vm.a size = ${VM_BYTES} bytes (< ${VM_GATE_LABEL} gate)"
 
 echo "[sdk] 3/6 Auditing libzeus.a, libzeus_interp.a & libzeus_vm.a symbol hygiene, zero mutable globals & zero JIT primitives..."
 for libname in libzeus.a libzeus_interp.a libzeus_vm.a; do
