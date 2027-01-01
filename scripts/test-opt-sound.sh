@@ -134,10 +134,24 @@ import struct, sys
 
 rel, p1, p2 = sys.argv[1], sys.argv[2], sys.argv[3]
 
-def read_macho_text(path):
+def read_obj_text(path):
     buf = open(path, "rb").read()
+    if buf[:4] == b"\x7fELF":
+        e_shoff = struct.unpack_from("<Q", buf, 40)[0]
+        e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", buf, 58)
+        shstr_hdr = e_shoff + e_shstrndx * e_shentsize
+        shstr_off, shstr_sz = struct.unpack_from("<QQ", buf, shstr_hdr + 24)
+        shstr = buf[shstr_off:shstr_off + shstr_sz]
+        for i in range(e_shnum):
+            so = e_shoff + i * e_shentsize
+            sh_name = struct.unpack_from("<I", buf, so)[0]
+            name = shstr[sh_name:].split(b"\x00", 1)[0]
+            if name == b".text":
+                foff, size = struct.unpack_from("<QQ", buf, so + 24)
+                return buf[foff:foff + size]
+        raise AssertionError(f"{path}: ELF .text not found")
     magic, cputype, cpusub, ftype, ncmds, sizeofcmds, flags, res = struct.unpack_from("<IIIIIIII", buf, 0)
-    assert magic == 0xfeedfacf, f"{path}: not Mach-O 64"
+    assert magic == 0xfeedfacf, f"{path}: neither ELF64 nor Mach-O 64"
     off = 32
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from("<II", buf, off)
@@ -153,8 +167,8 @@ def read_macho_text(path):
         off += cmdsize
     raise AssertionError(f"{path}: __TEXT,__text not found")
 
-t1 = read_macho_text(p1)
-t2 = read_macho_text(p2)
+t1 = read_obj_text(p1)
+t2 = read_obj_text(p2)
 if t1 != t2:
     # Find first differing byte for diagnostic
     lim = min(len(t1), len(t2))

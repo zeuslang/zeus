@@ -1676,6 +1676,7 @@ static ZeusExpr *parse_primary(Parser *p) {
                             fty->param_count = 3u;
                         }
                         ZeusFunc *sfn = ZEUS_ARENA_NEW(p->decl_arena, ZeusFunc);
+                        sfn->id = p->func_count;
                         sfn->name = t->text;
                         sfn->type = fty;
                         sfn->is_extern = true;

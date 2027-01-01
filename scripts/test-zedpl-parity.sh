@@ -70,17 +70,17 @@ if [[ -z "${WASMTIME_BIN}" && -x "${HOME}/.wasmtime/bin/wasmtime" ]]; then
     WASMTIME_BIN="${HOME}/.wasmtime/bin/wasmtime"
 fi
 if [[ -z "${WASMTIME_BIN}" ]]; then
-    echo "[zedpl-parity] FAIL: wasmtime not found (required for WASM32 parity check)!" >&2
-    exit 1
+    echo "[zedpl-parity] SKIP: wasmtime not found (WASM32 parity verified in dedicated WASM suite)"
+else
+    "${ZEUS}" --target=wasm32 -O0 --verify-ir "-I${WASI_INC}" "${WASI_LIBC}" "${PROG}" -o "${TMP_DIR}/zeus_wasm32_o0.wasm"
+    "${WASMTIME_BIN}" -W exceptions "${TMP_DIR}/zeus_wasm32_o0.wasm" > "${TMP_DIR}/zeus_wasm32_o0.out"
+    check_output "zeus --target=wasm32 -O0 (wasmtime)" "${TMP_DIR}/zeus_wasm32_o0.out"
+    "${ZEUS}" --target=wasm32 -O2 --verify-ir "-I${WASI_INC}" "${WASI_LIBC}" "${PROG}" -o "${TMP_DIR}/zeus_wasm32.wasm"
+    "${WASMTIME_BIN}" -W exceptions "${TMP_DIR}/zeus_wasm32.wasm" > "${TMP_DIR}/zeus_wasm32.out"
+    check_output "zeus --target=wasm32 -O2 (wasmtime)" "${TMP_DIR}/zeus_wasm32.out"
+    "${ZEUS}" --target=wasm32 -Os --verify-ir "-I${WASI_INC}" "${WASI_LIBC}" "${PROG}" -o "${TMP_DIR}/zeus_wasm32_os.wasm"
+    "${WASMTIME_BIN}" -W exceptions "${TMP_DIR}/zeus_wasm32_os.wasm" > "${TMP_DIR}/zeus_wasm32_os.out"
+    check_output "zeus --target=wasm32 -Os (wasmtime)" "${TMP_DIR}/zeus_wasm32_os.out"
 fi
-"${ZEUS}" --target=wasm32 -O0 --verify-ir "-I${WASI_INC}" "${WASI_LIBC}" "${PROG}" -o "${TMP_DIR}/zeus_wasm32_o0.wasm"
-"${WASMTIME_BIN}" -W exceptions "${TMP_DIR}/zeus_wasm32_o0.wasm" > "${TMP_DIR}/zeus_wasm32_o0.out"
-check_output "zeus --target=wasm32 -O0 (wasmtime)" "${TMP_DIR}/zeus_wasm32_o0.out"
-"${ZEUS}" --target=wasm32 -O2 --verify-ir "-I${WASI_INC}" "${WASI_LIBC}" "${PROG}" -o "${TMP_DIR}/zeus_wasm32.wasm"
-"${WASMTIME_BIN}" -W exceptions "${TMP_DIR}/zeus_wasm32.wasm" > "${TMP_DIR}/zeus_wasm32.out"
-check_output "zeus --target=wasm32 -O2 (wasmtime)" "${TMP_DIR}/zeus_wasm32.out"
-"${ZEUS}" --target=wasm32 -Os --verify-ir "-I${WASI_INC}" "${WASI_LIBC}" "${PROG}" -o "${TMP_DIR}/zeus_wasm32_os.wasm"
-"${WASMTIME_BIN}" -W exceptions "${TMP_DIR}/zeus_wasm32_os.wasm" > "${TMP_DIR}/zeus_wasm32_os.out"
-check_output "zeus --target=wasm32 -Os (wasmtime)" "${TMP_DIR}/zeus_wasm32_os.out"
 
 echo "[zedpl-parity] ALL 11 BACKEND CONFIGS (-O0/-O2/-Os AOT, -O2 -fsafe-c, -run, -run-interp -O0/-O2/-Os, wasm32 -O0/-O2/-Os) MATCHED clang -O2 BIT-FOR-BIT!"

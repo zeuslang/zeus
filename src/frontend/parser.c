@@ -1501,6 +1501,7 @@ static void register_compiler_builtins(Parser *p) {
             fty->param_count = 1u;
         }
         ZeusFunc *bfn = ZEUS_ARENA_NEW(arena, ZeusFunc);
+        bfn->id = p->func_count;
         bfn->name = zeus_intern(interner, builtins[i].name);
         if (strcmp(builtins[i].name, "__builtin___clear_cache") == 0) {
             bfn->asm_name = zeus_intern(interner, "__clear_cache");
@@ -1575,6 +1576,7 @@ static void register_compiler_builtins(Parser *p) {
                 fty->param_count = pc;
             }
             ZeusFunc *bfn = ZEUS_ARENA_NEW(arena, ZeusFunc);
+            bfn->id = p->func_count;
             bfn->name = zeus_intern(interner, libc_builtins[i].bname);
             bfn->asm_name = zeus_intern(interner, libc_builtins[i].cname);
             bfn->type = fty;

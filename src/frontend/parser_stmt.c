@@ -310,6 +310,7 @@ static ZeusStmt *parse_local_decl(Parser *p, bool consume_semi) {
                 ZeusFunc *fn = lookup_func(p, name);
                 if (fn == NULL) {
                     fn = ZEUS_ARENA_NEW(p->decl_arena, ZeusFunc);
+                    fn->id = p->func_count;
                     fn->name = name;
                     fn->asm_name = asm_name;
                     fn->type = (p->arena != p->decl_arena)

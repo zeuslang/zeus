@@ -81,8 +81,13 @@ int line_fn(int x) {
 int main(void) { return line_fn(41) - 42; }
 EOF
 "${ZEUS}" -O2 -g -c "${LINE_SRC}" -o "${OUT_DIR}/line_diag_dwarf.o"
-dwarfdump --verify "${OUT_DIR}/line_diag_dwarf.o" >/dev/null
-dwarfdump --debug-line "${OUT_DIR}/line_diag_dwarf.o" | grep -q "custom_line_src.c" || true
+if command -v dwarfdump >/dev/null 2>&1; then
+    dwarfdump --verify "${OUT_DIR}/line_diag_dwarf.o" >/dev/null
+    dwarfdump --debug-line "${OUT_DIR}/line_diag_dwarf.o" | grep -q "custom_line_src.c" || true
+elif command -v llvm-dwarfdump >/dev/null 2>&1; then
+    llvm-dwarfdump --verify "${OUT_DIR}/line_diag_dwarf.o" >/dev/null
+    llvm-dwarfdump --debug-line "${OUT_DIR}/line_diag_dwarf.o" | grep -q "custom_line_src.c" || true
+fi
 
 LINE_ERR_SRC="${OUT_DIR}/line_err_check.c"
 cat > "${LINE_ERR_SRC}" << 'EOF'
