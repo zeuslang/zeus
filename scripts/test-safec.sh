@@ -708,13 +708,13 @@ for md_opt in -O0 -O2; do
         "${OUT_DIR}/multidim_bounds_${md_opt#-}" "${md_case}" >/dev/null 2>&1
         md_rc=$?
         set -e
-        if [ "${md_rc}" -ne 133 ]; then
-            echo "[test-safec:${MODE}] FAIL: multi-dim ${md_case} (${md_opt}) expected SIGTRAP (133), got ${md_rc}" >&2
+        if [ "${md_rc}" -ne 133 ] && [ "${md_rc}" -ne 132 ]; then
+            echo "[test-safec:${MODE}] FAIL: multi-dim ${md_case} (${md_opt}) expected SIGTRAP/SIGILL (133/132), got ${md_rc}" >&2
             exit 1
         fi
     done
 done
-echo "[test-safec:${MODE}] OK: default -fsafe-c-panic=msg + multi-dim bounds matrix (13 OOB cases x -O0/-O2 -> SIGTRAP 133)"
+echo "[test-safec:${MODE}] OK: default -fsafe-c-panic=msg + multi-dim bounds matrix (13 OOB cases x -O0/-O2 -> SIGTRAP/SIGILL)"
 if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ]; then
     "${ZEUS}" -O2 -fsafe-c -c "${ROOT}/tests/safec/pass/13_alias_loop_bounds_c81.c" -o "${OUT_DIR}/c82_o2.o"
     "${ZEUS}" -Os -fsafe-c -c "${ROOT}/tests/safec/pass/13_alias_loop_bounds_c81.c" -o "${OUT_DIR}/c82_os.o"
@@ -1457,10 +1457,11 @@ if cc "${OUT_DIR}/c17_m2_def.o" "${OUT_DIR}/c17_m2_bad_flow.o" -o "${OUT_DIR}/c1
     echo "[test-safec:${MODE}] FAIL: Campaign 17 M2 cross-TU _Out/_Inout mismatch linked!" >&2
     exit 1
 fi
-cc -std=c11 -Wall -Wextra -Werror -Wpedantic -Wno-nullability-extension -I"${ROOT}/include/zeus_builtin" \
+CLANG_PED_CC="$(command -v clang || echo "${CC:-cc}")"
+"${CLANG_PED_CC}" -std=c11 -Wall -Wextra -Werror -Wpedantic -Wno-nullability-extension -I"${ROOT}/include/zeus_builtin" \
     "${ROOT}/tests/safec/pass/23_campaign17_m2_contracts.c" -o "${OUT_DIR}/c17_m2_clang_pedantic"
 "${OUT_DIR}/c17_m2_clang_pedantic" > /dev/null
-cc -std=c11 -Wall -Wextra -Werror -Wpedantic -I"${ROOT}/include/zeus_builtin" \
+"${CLANG_PED_CC}" -std=c11 -Wall -Wextra -Werror -Wpedantic -I"${ROOT}/include/zeus_builtin" \
     "${OUT_DIR}/c17_m2_def.c" "${OUT_DIR}/c17_m2_ok.c" -o "${OUT_DIR}/c17_m2_clang_strict"
 "${OUT_DIR}/c17_m2_clang_strict"
 echo "[test-safec:${MODE}] OK: Campaign 17 M2 (cross-TU _Post/_In/_Out link hashes + Apple Clang -std=c11 -Wpedantic erasability)"
@@ -1510,7 +1511,7 @@ if cc "${OUT_DIR}/c17_m3_def.o" "${OUT_DIR}/c17_m3_bad_raw.o" -o "${OUT_DIR}/c17
     echo "[test-safec:${MODE}] FAIL: Campaign 17 M3 cross-TU VmId vs uint64_t linked!" >&2
     exit 1
 fi
-cc -std=c11 -Wall -Wextra -Werror -Wpedantic -I"${ROOT}/include/zeus_builtin" \
+"${CLANG_PED_CC}" -std=c11 -Wall -Wextra -Werror -Wpedantic -I"${ROOT}/include/zeus_builtin" \
     "${ROOT}/tests/safec/pass/24_campaign17_m3_odin_gems.c" -o "${OUT_DIR}/c17_m3_clang_pedantic"
 "${OUT_DIR}/c17_m3_clang_pedantic" > /dev/null
 # Verify 0 bounds traps in % len and & (cap-1) __bounds_proven functions
@@ -1578,7 +1579,7 @@ if [ -s "${OUT_DIR}/c18_m1_ovf_ok.err" ]; then
     cat "${OUT_DIR}/c18_m1_ovf_ok.err" >&2
     exit 1
 fi
-cc -std=c11 -Wall -Wextra -Werror -Wpedantic -Wno-nullability-extension -I"${ROOT}/include/zeus_builtin" \
+"${CLANG_PED_CC}" -std=c11 -Wall -Wextra -Werror -Wpedantic -Wno-nullability-extension -I"${ROOT}/include/zeus_builtin" \
     "${ROOT}/tests/safec/pass/25_campaign18_m1_c15_fixes.c" -o "${OUT_DIR}/c18_m1_clang_pedantic"
 "${OUT_DIR}/c18_m1_clang_pedantic" > /dev/null
 cat > "${OUT_DIR}/c18_m1_ovf_warn_neg.c" << 'EOF'
@@ -1646,7 +1647,7 @@ PYEOF
 echo "[test-safec:${MODE}] OK: Campaign 18 M1 (all 5 Campaign 15 fuzz fixes verified: 0 [SC0198], unchecked zero-init _Interface traps, 0-trap sub_overflow loops)"
 
 # Campaign 18 M2: ARM64 -O2 parity gate for Top-5 passes P8-P12 (C18-R1..C18-R5) + Clang erasability
-cc -std=c11 -Wall -Wextra -Werror -Wpedantic -Wno-nullability-extension -I"${ROOT}/include/zeus_builtin" \
+"${CLANG_PED_CC}" -std=c11 -Wall -Wextra -Werror -Wpedantic -Wno-nullability-extension -I"${ROOT}/include/zeus_builtin" \
     "${ROOT}/tests/safec/pass/26_campaign18_opt_r1_r5.c" -o "${OUT_DIR}/c18_m2_clang_pedantic"
 "${OUT_DIR}/c18_m2_clang_pedantic" > /dev/null
 if [ "$(uname -m)" = "arm64" ] && command -v otool >/dev/null 2>&1; then

@@ -107,9 +107,10 @@ foreach ($f in $corpus) {
     $refExe = Join-Path $OutDir "diff/${base}_clang.exe"
     # On Windows, MinGW clang diverges from MSVC Win64 ABI on:
     # - 21_long_double_abi & 47_c11_n1570_audit: x86_64 MinGW clang uses 16-byte x87 long double while Zeus uses MSVC 8-byte long double.
+    # - 51_phase5_atomics_asm: x86_64 llvm-mingw clang crashes on non-power-of-two/32B _Atomic structs without -mcx16/libatomic.
     # - 54_packed_attr: MinGW clang -mno-ms-bitfields uses GNU packed bitfields while Zeus uses MSVC packed bitfields.
     # Still verify these tests for exit-0 and strict -O0/-O1/-O2 AOT == JIT == interp self-consistency.
-    $selfConsistentOnly = ($base -eq "21_long_double_abi") -or ($base -eq "47_c11_n1570_audit") -or ($base -eq "54_packed_attr")
+    $selfConsistentOnly = ($base -eq "21_long_double_abi") -or ($base -eq "47_c11_n1570_audit") -or ($base -eq "51_phase5_atomics_asm") -or ($base -eq "54_packed_attr")
     $refOut = ""
     if (-not $selfConsistentOnly) {
         & $CcBin -std=c11 -w -ffp-contract=off -O1 "-Wl,--stack,8388608" $f.FullName -o $refExe

@@ -1577,6 +1577,11 @@ bool dbg_target_read_regs(DbgTarget *t, DbgRegs *out) {
             if (m->flags_off >= 0 && (size_t)(m->flags_off + m->flags_sz) <= nbytes) {
                 out->flags = rd_le_val(raw + m->flags_off, m->flags_sz);
             }
+            if (t->arch == DBG_ARCH_ARM64) {
+                out->pc &= 0x00007fffffffffffULL;
+                out->lr &= 0x00007fffffffffffULL;
+                out->gpr[30] &= 0x00007fffffffffffULL;
+            }
             free(raw);
             return true;
         }
@@ -1593,6 +1598,11 @@ bool dbg_target_read_regs(DbgTarget *t, DbgRegs *out) {
             if (m->gpr_idx[i] >= 0) {
                 (void)rsp_read_single_reg(t, m->gpr_idx[i], m->gpr_sz[i], &out->gpr[i]);
             }
+        }
+        if (t->arch == DBG_ARCH_ARM64) {
+            out->pc &= 0x00007fffffffffffULL;
+            out->lr &= 0x00007fffffffffffULL;
+            out->gpr[30] &= 0x00007fffffffffffULL;
         }
         return any;
     }

@@ -1370,7 +1370,7 @@ static void test_symlink_self_exe_discovery(const char *tmp_dir, const char *sys
         bool ok = zeus_sysroot_discover("auto", "zeus", discovered, sizeof(discovered));
         EXPECT(ok, "zeus_sysroot_discover finds sysroot from /tmp with bare argv0='zeus'");
         EXPECT(discovered[0] == '/', "discovered sysroot path is canonical absolute path");
-        (void)chdir(saved_cwd);
+        if (chdir(saved_cwd) != 0) {}
     }
     if (saved_env[0] != '\0') { (void)setenv("ZEUS_SYSROOT", saved_env, 1); }
 
@@ -1468,7 +1468,7 @@ int main(void) {
     /* Clean up temp dir */
     char rm_cmd[512];
     (void)snprintf(rm_cmd, sizeof(rm_cmd), "rm -rf \"%s\"", tmp_dir);
-    (void)system(rm_cmd);
+    if (system(rm_cmd) != 0) {}
 
     if (g_failures > 0) {
         fprintf(stderr, "test_sysroot: %d failure(s)\n", g_failures);
