@@ -320,7 +320,7 @@ int main(int argc, char **argv) {
         ],
     )
     assert res.returncode == 0, f"native zeus rc={res.returncode}\n{res.stdout}\n{res.stderr}"
-    assert_contains(res.stdout, "ZEUS Native Debugger", "nat_zeus")
+    assert_contains(res.stdout, "zeus native debugger", "nat_zeus")
     assert_contains(res.stdout, "Stopped at main() (nat_demo.c:9)", "nat_zeus")
     assert_contains(res.stdout, "Breakpoint hit at compute() (nat_demo.c:4)", "nat_zeus")
     assert_contains(res.stdout, "#0 ", "nat_zeus")

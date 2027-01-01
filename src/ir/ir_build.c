@@ -5671,15 +5671,20 @@ static ZeusType *ir_clone_dbg_type_rec(ZeusArena *arena, const ZeusType *src,
     ZeusType *t = ZEUS_ARENA_NEW(arena, ZeusType);
     ZEUS_ASSERT(t != NULL);
     *t = *key;
-    t->field_hash = NULL;
-    t->field_hash_mask = 0u;
     t->ptr_cache = NULL;
-    t->param_types = NULL;
-    t->param_count = 0u;
-    t->ret = NULL;
-    t->fields = NULL;
     t->canon = NULL;
     t->safec = NULL;
+    if (key->kind == TY_STRUCT || key->kind == TY_UNION || key->kind == TY_ENUM) {
+        t->fields = NULL;
+        t->enum_consts = NULL;
+        t->field_hash = NULL;
+        t->field_hash_mask = 0u;
+        t->enum_const_count = 0u;
+    } else if (key->kind == TY_FUNC) {
+        t->ret = NULL;
+        t->param_types = NULL;
+        t->param_count = 0u;
+    }
 
     map->anc_src[depth] = key;
     map->anc_dst[depth] = t;

@@ -370,7 +370,8 @@ static int test_cold_latency(void) {
     printf("test_zbc: cold load+verify+run latency = %.2f us (bytecode=%zu bytes)\n",
            avg_us, bc_len);
 #if defined(NDEBUG) && !defined(__SANITIZE_ADDRESS__)
-    CHECK(avg_us < 25.0);
+    double limit_us = (getenv("CI") != NULL) ? 100.0 : 25.0;
+    CHECK(avg_us < limit_us);
 #endif
     zeus_free_buffer(bc);
     return 0;

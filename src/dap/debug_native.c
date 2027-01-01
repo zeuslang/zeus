@@ -117,7 +117,13 @@ static uint64_t nat_to_link(const NatSession *s, uint64_t rt_addr) {
 }
 
 static uint64_t nat_strip_pac(DbgArch arch, uint64_t addr) {
-    if (arch == DBG_ARCH_ARM64) { return addr & 0x00007fffffffffffULL; }
+    if (arch == DBG_ARCH_ARM64) {
+#if defined(__APPLE__)
+        return addr & 0x00007fffffffffffULL;
+#else
+        return addr & 0x0000ffffffffffffULL;
+#endif
+    }
     return addr;
 }
 
@@ -217,8 +223,8 @@ void nat_session_unwind(NatSession *s) {
     NatFrame *f0 = &s->frames[s->frame_count++];
     memset(f0, 0, sizeof(*f0));
     f0->pc = nat_strip_pac(arch, s->regs.pc);
-    f0->fp = s->regs.fp;
-    f0->sp = s->regs.sp;
+    f0->fp = nat_strip_pac(arch, s->regs.fp);
+    f0->sp = nat_strip_pac(arch, s->regs.sp);
     f0->lr = nat_strip_pac(arch, s->regs.lr);
     nat_fill_frame_info(s, f0);
 
@@ -261,6 +267,7 @@ void nat_session_unwind(NatSession *s) {
                     bool fp_def = false;
                     (void)nat_apply_cfa_rule(s, arch, depth, cfa, cur_sp, cur_fp, cur_lr,
                                              &row->fp_rule, cur_fp, &fp_def, &prev_fp);
+                    prev_fp = nat_strip_pac(arch, prev_fp);
 
                     uint64_t prev_sp = cfa;
                     bool sp_def = false;
@@ -269,6 +276,7 @@ void nat_session_unwind(NatSession *s) {
                         (void)nat_apply_cfa_rule(s, arch, depth, cfa, cur_sp, cur_fp, cur_lr,
                                                  &row->sp_rule, cfa, &sp_def, &prev_sp);
                     }
+                    prev_sp = nat_strip_pac(arch, prev_sp);
 
                     uint64_t call_pc = (ret_addr > 0u) ? (ret_addr - 1u) : ret_addr;
                     /* Guard against degenerate non-progress loops */
@@ -340,6 +348,7 @@ void nat_session_unwind(NatSession *s) {
             ret_addr = pair[1];
         }
         if (ret_addr == 0u) { break; }
+        prev_fp = nat_strip_pac(arch, prev_fp);
         ret_addr = nat_strip_pac(arch, ret_addr);
         uint64_t call_pc = (ret_addr > 0u) ? (ret_addr - 1u) : ret_addr;
 

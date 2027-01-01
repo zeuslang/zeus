@@ -1578,9 +1578,18 @@ bool dbg_target_read_regs(DbgTarget *t, DbgRegs *out) {
                 out->flags = rd_le_val(raw + m->flags_off, m->flags_sz);
             }
             if (t->arch == DBG_ARCH_ARM64) {
-                out->pc &= 0x00007fffffffffffULL;
-                out->lr &= 0x00007fffffffffffULL;
-                out->gpr[30] &= 0x00007fffffffffffULL;
+#if defined(__APPLE__)
+                const uint64_t pac_mask = 0x00007fffffffffffULL;
+#else
+                const uint64_t pac_mask = 0x0000ffffffffffffULL;
+#endif
+                out->pc &= pac_mask;
+                out->lr &= pac_mask;
+                out->fp &= pac_mask;
+                out->sp &= pac_mask;
+                out->gpr[29] &= pac_mask;
+                out->gpr[30] &= pac_mask;
+                out->gpr[31] &= pac_mask;
             }
             free(raw);
             return true;
@@ -1600,9 +1609,18 @@ bool dbg_target_read_regs(DbgTarget *t, DbgRegs *out) {
             }
         }
         if (t->arch == DBG_ARCH_ARM64) {
-            out->pc &= 0x00007fffffffffffULL;
-            out->lr &= 0x00007fffffffffffULL;
-            out->gpr[30] &= 0x00007fffffffffffULL;
+#if defined(__APPLE__)
+            const uint64_t pac_mask = 0x00007fffffffffffULL;
+#else
+            const uint64_t pac_mask = 0x0000ffffffffffffULL;
+#endif
+            out->pc &= pac_mask;
+            out->lr &= pac_mask;
+            out->fp &= pac_mask;
+            out->sp &= pac_mask;
+            out->gpr[29] &= pac_mask;
+            out->gpr[30] &= pac_mask;
+            out->gpr[31] &= pac_mask;
         }
         return any;
     }
