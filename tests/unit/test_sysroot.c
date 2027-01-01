@@ -738,7 +738,7 @@ static void test_tier3_cli_e2e(const char *tmp_dir, const char *sysroot_dir) {
 
     /* Test Campaign 17 M1: content-addressed o/<16-hex>/ cache invalidation + glibc >= 2.34 folding */
     {
-        char fake_sr[512], fake_rt_dir[512], fake_rt_src[512], fake_cache[512];
+        char fake_sr[256], fake_rt_dir[300], fake_rt_src[340], fake_cache[256];
         (void)snprintf(fake_sr, sizeof(fake_sr), "%s/fake_sr", tmp_dir);
         (void)snprintf(fake_rt_dir, sizeof(fake_rt_dir), "%s/rt", fake_sr);
         (void)snprintf(fake_rt_src, sizeof(fake_rt_src), "%s/zeus_rt.c", fake_rt_dir);
@@ -1085,8 +1085,8 @@ static void test_c19_regressions(const char *tmp_dir, const char *sysroot_dir) {
                "C19 M2: x86_64-windows resolves libd3d11 fallback from mingw/def/common/");
 
         /* Arch-specific .def takes precedence over common/ .def when both exist */
-        char fsr[512], d_mingw[512], d_def[512], d_x64[512], d_com[512];
-        char p_x64[640], p_com[640], out_lib[1024];
+        char fsr[256], d_mingw[280], d_def[300], d_x64[320], d_com[320];
+        char p_x64[384], p_com[384], out_lib[1024];
         (void)snprintf(fsr, sizeof(fsr), "%s/fake_mingw_sr", tmp_dir);
         (void)snprintf(d_mingw, sizeof(d_mingw), "%s/mingw", fsr);
         (void)snprintf(d_def, sizeof(d_def), "%s/def", d_mingw);
@@ -1131,8 +1131,8 @@ static void test_c19_regressions(const char *tmp_dir, const char *sysroot_dir) {
  *     header cache invalidation in zeus_sysroot_ensure_musl & glibc_nonshared */
 static void test_c21_musl_cache_invalidation(const char *tmp_dir) {
 #if !defined(_WIN32)
-    char sr[512], d_rt[560], d_musl[560], d_src[560], d_arch[560], d_a64[560], d_inc[560];
-    char d_glibc[560], d_gcrt[560], d_ginc[560], d_gsys[560], cache_dir[560];
+    char sr[256], d_rt[280], d_musl[280], d_src[300], d_arch[300], d_a64[320], d_inc[300];
+    char d_glibc[280], d_gcrt[300], d_ginc[300], d_gsys[320], cache_dir[280];
     (void)snprintf(sr, sizeof(sr), "%s/c21_sr", tmp_dir);
     (void)snprintf(d_rt, sizeof(d_rt), "%s/rt", sr);
     (void)snprintf(d_musl, sizeof(d_musl), "%s/musl", sr);

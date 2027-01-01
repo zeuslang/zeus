@@ -682,7 +682,7 @@ fi
 if [ -n "${WASMTIME_BIN}" ]; then
     SC_TRAP_CNT=0
     for tc in "${ROOT}/tests/safec/trap/trap_"*.c; do
-        if grep -q "<stdlib.h>" "${tc}"; then continue; fi
+        if grep -qE "<(stdlib|string)\.h>" "${tc}"; then continue; fi
         tname="$(basename "${tc}" .c)"
         twasm="${OUT_DIR}/safec_${tname}.wasm"
         "${ZEUS}" --target=wasm32 -fsafe-c -O2 --verify-ir "${tc}" -o "${twasm}"

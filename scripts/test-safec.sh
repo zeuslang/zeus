@@ -841,7 +841,7 @@ EOF
 "${OUT_DIR}/z053_take_fallback"
 
 # Verify Safe C REPL interactive top-level session bindings & subsequent function defs do not hit [SC0024]
-repl_sc_out="$(printf 'int x = 10;\nx = x + 32;\nint add(int a, int b) { return a + b; }\nadd(x, 8)\n_ * 2\n:quit\n' | "${ZEUS}" repl --interp -fsafe-c 2>&1)"
+repl_sc_out="$(printf 'int x = 10;\nx = x + 32;\nint add(int a, int b) { return a + b; }\nadd(x, 8)\n_ * 2\n:quit\n' | "${ZEUS}" --repl --interp -fsafe-c 2>&1)"
 if ! printf '%s' "${repl_sc_out}" | grep -q "42" || \
    ! printf '%s' "${repl_sc_out}" | grep -q "50" || \
    ! printf '%s' "${repl_sc_out}" | grep -q "100" || \
@@ -850,7 +850,7 @@ if ! printf '%s' "${repl_sc_out}" | grep -q "42" || \
     exit 1
 fi
 set +e
-repl_sc_bad="$(printf 'int bad(void) { static int s = 0; return ++s; }\n:quit\n' | "${ZEUS}" repl --interp -fsafe-c 2>&1)"
+repl_sc_bad="$(printf 'int bad(void) { static int s = 0; return ++s; }\n:quit\n' | "${ZEUS}" --repl --interp -fsafe-c 2>&1)"
 set -e
 if ! printf '%s' "${repl_sc_bad}" | grep -q "SC0024"; then
     echo "[test-safec:${MODE}] FAIL: Safe C REPL static local did not trigger [SC0024]: ${repl_sc_bad}" >&2
