@@ -201,6 +201,7 @@ static const ZeusSafeCOsContract k_zeus_safec_os_contracts[] = {
     {"__wasi_isinf", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
     {"__wasi_isnan", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
     {"__wasi_signbit", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
+    {"_assert", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
     {"_errno", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
     {"_exit", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},
     {"_wassert", (uint32_t)(0u), (uint32_t)(SC_OS_ALLOW)},

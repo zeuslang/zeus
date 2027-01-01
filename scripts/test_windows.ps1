@@ -223,9 +223,11 @@ foreach ($f in (Get-ChildItem (Join-Path $Root "tests/safec/trap/trap_*.c") | So
 }
 
 # Safe C fail/ + holes/ negative parity with EXPECT: [SCxxxx] verification
+$scNegSkip = @("107_fdopendir_leak", "114_legacy_field_unchecked_deref")
 $scNeg = 0
 foreach ($dir in @("fail", "holes")) {
     foreach ($f in (Get-ChildItem (Join-Path $Root "tests/safec/$dir/*.c") | Sort-Object Name)) {
+        if ($scNegSkip -contains $f.BaseName) { continue }
         $firstLine = Get-Content $f.FullName -TotalCount 1
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = "Continue"

@@ -1786,6 +1786,7 @@ static bool expr_is_noreturn_call(const ZeusExpr *e) {
                 strcmp(n, "abort") == 0 || strcmp(n, "longjmp") == 0 ||
                 strcmp(n, "__builtin_unreachable") == 0 || strcmp(n, "__builtin_trap") == 0 ||
                 strcmp(n, "__assert_fail") == 0 || strcmp(n, "__assert_rtn") == 0 ||
+                strcmp(n, "_assert") == 0 || strcmp(n, "_wassert") == 0 ||
                 strcmp(n, "luaG_runerror") == 0 || strcmp(n, "luaD_throw") == 0) {
                 return true;
             }
