@@ -508,7 +508,10 @@ static void rsp_parse_stop_reply(DbgTarget *t, const char *rep, DbgStopInfo *out
         out->code = sig;
         out->kind = (sig == 5) ? DBG_STOP_BREAKPOINT : DBG_STOP_SIGNAL;
 
-        /* Scan key:val pairs in T packets (thread, watch, reason) */
+        /* Scan key:val pairs in T packets (thread, watch, reason, Mach metype/medata/description) */
+        uint64_t metype = 0u, medata0 = 0u, medata1 = 0u;
+        int medata_cnt = 0;
+        bool desc_is_wp = false;
         const char *p = (rep[0] == 'T' && strlen(rep) >= 3u) ? rep + 3 : "";
         while (*p != '\0') {
             const char *semi = strchr(p, ';');
@@ -530,9 +533,48 @@ static void rsp_parse_stop_reply(DbgTarget *t, const char *rep, DbgStopInfo *out
                 } else if (strncmp(p + 7, "breakpoint", 10u) == 0) {
                     out->kind = DBG_STOP_BREAKPOINT;
                 }
+            } else if (flen > 7u && strncmp(p, "metype:", 7u) == 0) {
+                metype = (uint64_t)strtoull(p + 7, NULL, 16);
+            } else if (flen > 7u && strncmp(p, "medata:", 7u) == 0) {
+                uint64_t mv = (uint64_t)strtoull(p + 7, NULL, 16);
+                if (medata_cnt == 0) { medata0 = mv; }
+                else if (medata_cnt == 1) { medata1 = mv; }
+                medata_cnt++;
+            } else if (flen > 12u && strncmp(p, "description:", 12u) == 0) {
+                uint8_t dbuf[128];
+                size_t dlen = hex_decode(p + 12, dbuf, sizeof(dbuf) - 1u);
+                dbuf[dlen] = '\0';
+                if (strstr((const char *)dbuf, "watchpoint") != NULL) {
+                    desc_is_wp = true;
+                }
             }
             if (semi == NULL) { break; }
             p = semi + 1;
+        }
+        if (sig == 5 && out->kind == DBG_STOP_BREAKPOINT) {
+            bool has_active_wp = false;
+            uint64_t matched_wp = 0u;
+            for (int wi = 0; wi < 4; wi++) {
+                if (t->wps[wi].active) {
+                    has_active_wp = true;
+                    if (matched_wp == 0u) { matched_wp = t->wps[wi].addr; }
+                    if (medata_cnt >= 2 && medata1 != 0u &&
+                        medata1 >= t->wps[wi].addr &&
+                        medata1 < t->wps[wi].addr + t->wps[wi].size) {
+                        matched_wp = t->wps[wi].addr;
+                    }
+                }
+            }
+            /* Apple x86_64 debugserver reports DR0-DR3 hardware watchpoints as
+             * EXC_BREAKPOINT (metype=6) + EXC_I386_SGL (medata[0]=1) without
+             * a 'watch:' or 'reason:watchpoint' key. */
+            if (desc_is_wp ||
+                (has_active_wp && metype == 6u && medata_cnt >= 1 && medata0 == 1u)) {
+                out->kind = DBG_STOP_WATCHPOINT;
+                if (out->wp_addr == 0u) {
+                    out->wp_addr = (medata_cnt >= 2 && medata1 != 0u) ? medata1 : matched_wp;
+                }
+            }
         }
         (void)snprintf(out->reason, sizeof(out->reason), "signal %d", sig);
         return;
@@ -1820,6 +1862,16 @@ bool dbg_target_set_hw_wp(DbgTarget *t, uint64_t addr, size_t size) {
         char *rep = NULL;
         bool ok = rsp_xfer(t, req, &rep) && rep != NULL && strcmp(rep, "OK") == 0;
         free(rep);
+        if (ok) {
+            for (int wi = 0; wi < 4; wi++) {
+                if (!t->wps[wi].active) {
+                    t->wps[wi].addr = addr;
+                    t->wps[wi].size = sz;
+                    t->wps[wi].active = true;
+                    break;
+                }
+            }
+        }
         return ok;
     }
 #if defined(__linux__) && defined(__aarch64__) && defined(NT_ARM_HW_WATCH)
@@ -1962,6 +2014,12 @@ bool dbg_target_clear_hw_wp(DbgTarget *t, uint64_t addr, size_t size) {
         char *rep = NULL;
         bool ok = rsp_xfer(t, req, &rep) && rep != NULL && strcmp(rep, "OK") == 0;
         free(rep);
+        for (int wi = 0; wi < 4; wi++) {
+            if (t->wps[wi].active && t->wps[wi].addr == addr) {
+                t->wps[wi].active = false;
+                break;
+            }
+        }
         return ok;
     }
 #if defined(__linux__) && defined(__aarch64__) && defined(NT_ARM_HW_WATCH)
