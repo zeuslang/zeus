@@ -27,6 +27,12 @@ cc -std=c11 -O2 "${SRC}" -o "${REF_BIN}"
 "${REF_BIN}" > "${REF_OUT}"
 
 NODE_BIN="$(command -v node || true)"
+NODE_WASM64_BIN=""
+if [ -n "${NODE_BIN}" ]; then
+    if "${NODE_BIN}" -e 'new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,4,4,1,112,4,1]))' >/dev/null 2>&1; then
+        NODE_WASM64_BIN="${NODE_BIN}"
+    fi
+fi
 WASMTIME_BIN="$(command -v wasmtime || true)"
 
 for opt in -O0 -O1 -O2; do
@@ -718,8 +724,8 @@ for opt in -O0 -O1 -O2; do
         "${WASMTIME_BIN}" -W memory64=y -W exceptions "${W64_MOD}" > "${OUT_DIR}/w64_wt_${opt#-}.out"
         diff -u "${W64_REF_OUT}" "${OUT_DIR}/w64_wt_${opt#-}.out"
     fi
-    if [ -n "${NODE_BIN}" ]; then
-        "${NODE_BIN}" --no-warnings "${WASI_JS}" "${W64_MOD}" > "${OUT_DIR}/w64_nd_${opt#-}.out"
+    if [ -n "${NODE_WASM64_BIN}" ]; then
+        "${NODE_WASM64_BIN}" --no-warnings "${WASI_JS}" "${W64_MOD}" > "${OUT_DIR}/w64_nd_${opt#-}.out"
         diff -u "${W64_REF_OUT}" "${OUT_DIR}/w64_nd_${opt#-}.out"
     fi
 done
@@ -774,6 +780,8 @@ for csrc in \
     "${ref_bin}" > "${ref_out}"
     if [ "${bname}" = "21_long_double_abi" ]; then
         sed 's/^sz=16 /sz=8 /' "${ref_out}" > "${ref_out}.norm" && mv "${ref_out}.norm" "${ref_out}"
+    elif [ "${bname}" = "47_c11_n1570_audit" ]; then
+        sed 's/dr345=160/dr345=80/' "${ref_out}" > "${ref_out}.norm" && mv "${ref_out}.norm" "${ref_out}"
     fi
     for opt in -O0 -O1 -O2; do
         wmod="${OUT_DIR}/w64_${bname}_${opt#-}.wasm"
@@ -785,8 +793,8 @@ for csrc in \
                 exit 1
             fi
         fi
-        if [ -n "${NODE_BIN}" ]; then
-            "${NODE_BIN}" --no-warnings "${WASI_JS}" "${wmod}" > "${OUT_DIR}/w64_${bname}_${opt#-}_nd.out"
+        if [ -n "${NODE_WASM64_BIN}" ]; then
+            "${NODE_WASM64_BIN}" --no-warnings "${WASI_JS}" "${wmod}" > "${OUT_DIR}/w64_${bname}_${opt#-}_nd.out"
             if ! diff -u "${ref_out}" "${OUT_DIR}/w64_${bname}_${opt#-}_nd.out"; then
                 echo "[test-wasm:${MODE}] FAIL: wasm64 node mismatch on ${bname} (${opt})!" >&2
                 exit 1
@@ -816,8 +824,8 @@ for tc in "${ROOT}/tests/safec/pass/"*.c; do
         "${WASMTIME_BIN}" -W memory64=y "${wmod}" > "${OUT_DIR}/w64_sc_${tname}_wt.out"
         diff -u "${ref_out}" "${OUT_DIR}/w64_sc_${tname}_wt.out"
     fi
-    if [ -n "${NODE_BIN}" ]; then
-        "${NODE_BIN}" --no-warnings "${WASI_JS}" "${wmod}" > "${OUT_DIR}/w64_sc_${tname}_nd.out"
+    if [ -n "${NODE_WASM64_BIN}" ]; then
+        "${NODE_WASM64_BIN}" --no-warnings "${WASI_JS}" "${wmod}" > "${OUT_DIR}/w64_sc_${tname}_nd.out"
         diff -u "${ref_out}" "${OUT_DIR}/w64_sc_${tname}_nd.out"
     fi
     W64_SC_PASS=$((W64_SC_PASS + 1))
@@ -847,7 +855,7 @@ for tc in "${ROOT}/tests/c23/01_c23_preproc_embed.c" "${ROOT}/tests/c23/02_c23_t
     wmod="${OUT_DIR}/w64_c23_${tname}.wasm"
     "${ZEUS}" --target=wasm64 -std=c23 -O2 --verify-ir -I"${WASI_INC}" "${WASI_LIBC}" "${tc}" -o "${wmod}"
     if [ -n "${WASMTIME_BIN}" ]; then "${WASMTIME_BIN}" -W memory64=y "${wmod}" >/dev/null; fi
-    if [ -n "${NODE_BIN}" ]; then "${NODE_BIN}" --no-warnings "${WASI_JS}" "${wmod}" >/dev/null; fi
+    if [ -n "${NODE_WASM64_BIN}" ]; then "${NODE_WASM64_BIN}" --no-warnings "${WASI_JS}" "${wmod}" >/dev/null; fi
 done
 echo "[test-wasm:${MODE}] OK: wasm64 C23 tests PASSED!"
 

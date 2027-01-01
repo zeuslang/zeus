@@ -98,7 +98,7 @@ for tc in "${ROOT}/tests/corpus/"*.c; do
     if [ "${name}" = "68_campaign20_eco7_opt" ]; then
         EXTRA_CORPUS_FLAGS=(-U__ARM_NEON)
     elif [ "${name}" = "62_x86_64_cpuid_and_o0_fast" ]; then
-        EXTRA_CORPUS_FLAGS=(-U__x86_64__)
+        EXTRA_CORPUS_FLAGS=(-DZEUS_SKIP_CPUID)
     fi
     cc -std=c11 -ffp-contract=off -O2 ${EXTRA_CORPUS_FLAGS[@]+"${EXTRA_CORPUS_FLAGS[@]}"} "${tc}" "${REF_LINK_LIBS[@]}" -o "${ref_bin}" 2>/dev/null
     "${ref_bin}" > "${ref_out}"

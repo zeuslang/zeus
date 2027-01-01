@@ -520,13 +520,15 @@ Shipped binary:      Stage 2 (compiled & linked natively by Zeus itself)
 Shipped libraries:   libzeus.a, libzeus_interp.a, libzeus_vm.a (compiled by Stage 2 Zeus)
 Bundled sysroot:     $SysrootProv
 "@
-    Set-Content -Path (Join-Path $StagePkg "BUILD_PROVENANCE.txt") -Value $ProvText -Encoding UTF8
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    $ProvTextLf = ($ProvText -replace "`r`n", "`n").TrimEnd("`n") + "`n"
+    [System.IO.File]::WriteAllText((Join-Path $StagePkg "BUILD_PROVENANCE.txt"), $ProvTextLf, $utf8NoBom)
 
     $ArchivePath = Join-Path $DistDir "$PkgName.zip"
     if (Test-Path $ArchivePath) { Remove-Item -Force $ArchivePath }
     Compress-Archive -Path $StagePkg -DestinationPath $ArchivePath -CompressionLevel Optimal
     $ArchiveSha = Get-Sha256 $ArchivePath
-    Set-Content -Path "$ArchivePath.sha256" -Value "$ArchiveSha  $PkgName.zip" -Encoding ASCII
+    [System.IO.File]::WriteAllText("$ArchivePath.sha256", "$ArchiveSha  $PkgName.zip`n", $utf8NoBom)
     Copy-Item (Join-Path $StagePkg "BUILD_PROVENANCE.txt") (Join-Path $DistDir "$PkgName.provenance.txt")
 
     Write-Host "[release-bootstrap-win] Packaged: $ArchivePath"

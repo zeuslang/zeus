@@ -216,7 +216,7 @@ void nat_session_unwind(NatSession *s) {
     DbgArch arch = dbg_target_arch(s->target);
     NatFrame *f0 = &s->frames[s->frame_count++];
     memset(f0, 0, sizeof(*f0));
-    f0->pc = s->regs.pc;
+    f0->pc = nat_strip_pac(arch, s->regs.pc);
     f0->fp = s->regs.fp;
     f0->sp = s->regs.sp;
     f0->lr = nat_strip_pac(arch, s->regs.lr);

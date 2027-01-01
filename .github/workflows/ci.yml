@@ -46,14 +46,14 @@ jobs:
             os_kind: linux
             cc: gcc
             cc_ddc: clang
-            ref_cc: clang
+            ref_cc: gcc
           - name: Linux ARM64 (linux-arm64)
             runner: ubuntu-24.04-arm
             target_name: linux-arm64
             os_kind: linux
             cc: gcc
             cc_ddc: clang
-            ref_cc: clang
+            ref_cc: gcc
     steps:
       - name: Checkout zeus
         uses: actions/checkout@v4
@@ -137,10 +137,10 @@ jobs:
           JOBS=4 CC=gcc make build-release
 
       - name: Run full ASan + UBSan + LSan suite
-        run: CC=gcc REF_CC=clang make test-san
+        run: CC=gcc REF_CC=gcc make test-san
 
       - name: Run security, TSan, W^X soak, and reproducibility suite
-        run: CC=gcc REF_CC=clang make test-security
+        run: CC=gcc REF_CC=gcc make test-security
 
   windows:
     name: ${{ matrix.name }}
@@ -305,6 +305,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Setup Node.js 24 (for WASM64 / memory64 + table64)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
 
       - name: Setup Wasmtime
         uses: bytecodealliance/actions/wasmtime/setup@v1

@@ -42,7 +42,7 @@ static int fast_casts_cmp(uint32_t u, int32_t s) {
     return r + (int)(u64 >> 28) + (int)(s64 >> 4);
 }
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) && !defined(ZEUS_SKIP_CPUID)
 static uint32_t probe_cpuid_valid(void) {
     uint32_t eax = 0u, ebx = 0u, ecx = 0u, edx = 0u;
     __asm__("cpuid"
@@ -67,7 +67,7 @@ int main(void) {
     uint64_t r3 = fast_arith_u64(0x123456789abcdef0ULL, 0x13579bdfULL);
     int r4 = fast_casts_cmp(0xdeadbeefu, -42);
     uint32_t r5 = 3u;
-#if defined(__x86_64__)
+#if defined(__x86_64__) && !defined(ZEUS_SKIP_CPUID)
     r5 = probe_cpuid_valid();
 #endif
     printf("c73:%d,%d,%llu,%d,%u\n", r1, r2, (unsigned long long)r3, r4, r5);

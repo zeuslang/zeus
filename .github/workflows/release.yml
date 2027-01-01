@@ -345,8 +345,8 @@ jobs:
           set -euo pipefail
           cd release-assets
 
-          # Unified SHA256SUMS.txt for all release archives
-          cat *.sha256 | sort -k2 > SHA256SUMS.txt
+          # Unified SHA256SUMS.txt for all release archives (LF-normalized for cross-OS shasum -c)
+          cat *.sha256 | tr -d '\r' | sort -k2 > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
           # Unified PROVENANCE.txt across every platform
@@ -355,7 +355,7 @@ jobs:
             echo "========================================"
             echo ""
             for pf in $(ls *.provenance.txt | sort); do
-              cat "${pf}"
+              tr -d '\r' < "${pf}"
               echo ""
             done
           } > PROVENANCE.txt

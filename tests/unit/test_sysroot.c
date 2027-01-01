@@ -279,13 +279,13 @@ static void test_pure_c11_rt_via_jit(const char *sysroot_dir) {
         "    if (sq.lo != nq.lo || sq.hi != nq.hi) return 3;\n"
         "    if (srem.lo != nr.lo || srem.hi != nr.hi) return 4;\n"
         "    /* Software binary128 (f128) arithmetic & conversions */\n"
-        "    ZeusU128 f1 = __extenddftf2(1.5);\n"
-        "    ZeusU128 f2 = __extenddftf2(2.25);\n"
-        "    ZeusU128 fsum = __addtf3(f1, f2);\n"
+        "    ZeusTfAbi f1 = __extenddftf2(1.5);\n"
+        "    ZeusTfAbi f2 = __extenddftf2(2.25);\n"
+        "    ZeusTfAbi fsum = __addtf3(f1, f2);\n"
         "    if (__trunctfdf2(fsum) != 3.75) return 5;\n"
-        "    ZeusU128 fprod = __multf3(f1, f2);\n"
+        "    ZeusTfAbi fprod = __multf3(f1, f2);\n"
         "    if (__trunctfdf2(fprod) != 3.375) return 6;\n"
-        "    ZeusU128 fquot = __divtf3(f2, f1);\n"
+        "    ZeusTfAbi fquot = __divtf3(f2, f1);\n"
         "    if (__trunctfdf2(fquot) != 1.5) return 7;\n"
         "    if (__lttf2(f1, f2) >= 0) return 8;\n"
         "    if (__gttf2(f2, f1) <= 0) return 9;\n"
@@ -738,7 +738,7 @@ static void test_tier3_cli_e2e(const char *tmp_dir, const char *sysroot_dir) {
 
     /* Test Campaign 17 M1: content-addressed o/<16-hex>/ cache invalidation + glibc >= 2.34 folding */
     {
-        char fake_sr[256], fake_rt_dir[300], fake_rt_src[340], fake_cache[256];
+        char fake_sr[320], fake_rt_dir[384], fake_rt_src[448], fake_cache[320];
         (void)snprintf(fake_sr, sizeof(fake_sr), "%s/fake_sr", tmp_dir);
         (void)snprintf(fake_rt_dir, sizeof(fake_rt_dir), "%s/rt", fake_sr);
         (void)snprintf(fake_rt_src, sizeof(fake_rt_src), "%s/zeus_rt.c", fake_rt_dir);
@@ -794,7 +794,7 @@ static void test_tier3_cli_e2e(const char *tmp_dir, const char *sysroot_dir) {
             free(sb);
 
             /* CLI E2E: arm64-linux-gnu.2.34 with -lpthread -ldl -lrt has ONLY libc.so.6 in DT_NEEDED */
-            char fold_src[512], fold_bin[512], cmd[2048];
+            char fold_src[512], fold_bin[512], cmd[4096];
             (void)snprintf(fold_src, sizeof(fold_src), "%s/fold234.c", tmp_dir);
             (void)snprintf(fold_bin, sizeof(fold_bin), "%s/fold234_bin", tmp_dir);
             EXPECT(write_text_file(fold_src,
@@ -1085,8 +1085,8 @@ static void test_c19_regressions(const char *tmp_dir, const char *sysroot_dir) {
                "C19 M2: x86_64-windows resolves libd3d11 fallback from mingw/def/common/");
 
         /* Arch-specific .def takes precedence over common/ .def when both exist */
-        char fsr[256], d_mingw[280], d_def[300], d_x64[320], d_com[320];
-        char p_x64[384], p_com[384], out_lib[1024];
+        char fsr[320], d_mingw[384], d_def[416], d_x64[448], d_com[448];
+        char p_x64[512], p_com[512], out_lib[1024];
         (void)snprintf(fsr, sizeof(fsr), "%s/fake_mingw_sr", tmp_dir);
         (void)snprintf(d_mingw, sizeof(d_mingw), "%s/mingw", fsr);
         (void)snprintf(d_def, sizeof(d_def), "%s/def", d_mingw);
@@ -1131,8 +1131,8 @@ static void test_c19_regressions(const char *tmp_dir, const char *sysroot_dir) {
  *     header cache invalidation in zeus_sysroot_ensure_musl & glibc_nonshared */
 static void test_c21_musl_cache_invalidation(const char *tmp_dir) {
 #if !defined(_WIN32)
-    char sr[256], d_rt[280], d_musl[280], d_src[300], d_arch[300], d_a64[320], d_inc[300];
-    char d_glibc[280], d_gcrt[300], d_ginc[300], d_gsys[320], cache_dir[280];
+    char sr[320], d_rt[384], d_musl[384], d_src[416], d_arch[416], d_a64[448], d_inc[416];
+    char d_glibc[384], d_gcrt[416], d_ginc[416], d_gsys[448], cache_dir[384];
     (void)snprintf(sr, sizeof(sr), "%s/c21_sr", tmp_dir);
     (void)snprintf(d_rt, sizeof(d_rt), "%s/rt", sr);
     (void)snprintf(d_musl, sizeof(d_musl), "%s/musl", sr);

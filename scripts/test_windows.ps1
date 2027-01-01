@@ -112,7 +112,7 @@ foreach ($f in $corpus) {
     $selfConsistentOnly = ($base -eq "21_long_double_abi") -or ($base -eq "47_c11_n1570_audit") -or ($base -eq "54_packed_attr")
     $refOut = ""
     if (-not $selfConsistentOnly) {
-        & $CcBin -std=c11 -w -ffp-contract=off -O1 -Wl,--stack,8388608 $f.FullName -o $refExe
+        & $CcBin -std=c11 -w -ffp-contract=off -O1 "-Wl,--stack,8388608" $f.FullName -o $refExe
         if ($LASTEXITCODE -ne 0) { throw "clang failed on $base" }
         $refOut = (& $refExe) -join "`n"
     }
@@ -123,7 +123,7 @@ foreach ($f in $corpus) {
         $mExe = Join-Path $OutDir "diff/${base}_${tag}.exe"
         & $ZeusExe $opt -c $f.FullName -o $mObj
         if ($LASTEXITCODE -ne 0) { throw "zeus -c $opt failed on $base" }
-        & $CcBin -Wl,--stack,8388608 $mObj -o $mExe
+        & $CcBin "-Wl,--stack,8388608" $mObj -o $mExe
         if ($LASTEXITCODE -ne 0) { throw "clang link $opt failed on $base" }
         $aotOut = (& $mExe) -join "`n"
         if ($LASTEXITCODE -ne 0) {
@@ -141,7 +141,7 @@ foreach ($f in $corpus) {
     }
 
     $interpExtra = @()
-    if ($base -eq "62_x86_64_cpuid_and_o0_fast") { $interpExtra = @("-U__x86_64__") }
+    if ($base -eq "62_x86_64_cpuid_and_o0_fast") { $interpExtra = @("-DZEUS_SKIP_CPUID") }
     elseif ($base -eq "68_campaign20_eco7_opt") { $interpExtra = @("-U__ARM_NEON") }
     $interpOut = (& $ZeusExe -O2 --verify-ir @interpExtra -run-interp $f.FullName) -join "`n"
     if ($LASTEXITCODE -ne 0 -or $interpOut -ne $refOut) {
