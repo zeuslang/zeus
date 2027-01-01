@@ -286,7 +286,7 @@ static inline void *__zeus_sc_take_ptr(void *slot, void *s) {
 #define _Static
 #define _Unchecked
 #define _Noescape
-#if defined(__clang__) && defined(__has_attribute)
+#if defined(__clang__) && (defined(__cplusplus) || defined(__APPLE__) || __clang_major__ >= 19) && defined(__has_attribute)
 #if __has_attribute(lifetimebound)
 #define _Lifetime_bound __attribute__((lifetimebound))
 #else
