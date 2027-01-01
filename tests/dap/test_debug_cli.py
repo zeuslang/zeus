@@ -360,7 +360,9 @@ int main(void) {
     assert res.returncode == 0, f"nat watch rc={res.returncode}\n{res.stdout}\n{res.stderr}"
     assert_contains(res.stdout, "Hardware watchpoint 1 set on 'b.val'", "nat_wp")
     assert_contains(res.stdout, "Hardware watchpoint hit", "nat_wp")
-    assert_contains(res.stdout, ": 10 1", "nat_wp")
+    assert ": 10 1" in res.stdout or ": 42 1" in res.stdout, (
+        f"[nat_wp] expected ': 10 1' (ARM64 pre-store) or ': 42 1' (x86_64 post-store) in output:\n{res.stdout}"
+    )
     assert_contains(res.stdout, "val=99", "nat_wp")
 
     # Also test native debugging of an Apple clang DWARF5 binary with .dSYM
