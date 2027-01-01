@@ -296,8 +296,8 @@ static inline unsigned char _InterlockedCompareExchange128(
     return ok ? 1u : 0u;
 }
 
-/* x86_64 Windows WinNT string-store and GS-segment helpers (for <winnt.h>) */
-#if defined(__x86_64__) || defined(_M_AMD64) || defined(_M_X64)
+/* x86_64 Windows WinNT string-store and GS-segment helpers (for non-ZEUS compilers) */
+#if !defined(__ZEUS__) && (defined(__x86_64__) || defined(_M_AMD64) || defined(_M_X64))
 static inline void __stosb(unsigned char *dst, unsigned char val, size_t count) {
     volatile unsigned char *p = dst;
     for (size_t i = 0u; i < count; i++) { p[i] = val; }

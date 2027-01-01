@@ -13,6 +13,13 @@ if [ ! -x "${ZEUS}" ]; then
     MODE="${MODE}" bash "${ROOT}/scripts/build.sh"
 fi
 
+HOST_LINK_LIBS=(-lm)
+if [ "$(uname -s)" = "Linux" ]; then
+    if cc -x c - -latomic -o /dev/null <<<'int main(void){return 0;}' 2>/dev/null; then
+        HOST_LINK_LIBS+=(-latomic)
+    fi
+fi
+
 SRC="${ROOT}/tests/wasm/test_wasm_suite.c"
 REF_BIN="${OUT_DIR}/ref_native"
 REF_OUT="${OUT_DIR}/ref_native.out"
@@ -123,7 +130,7 @@ run_wasi_case_opts() {
     # shellcheck disable=SC2086
     "${ZEUS}" --target=wasm32 -O2 --verify-ir -I"${WASI_INC}" ${extra_flags} "${WASI_LIBC}" "$@" -o "${wasm_out}"
     # shellcheck disable=SC2086
-    cc -std=c11 -O2 -ffp-contract=off ${extra_flags} "$@" -lm -o "${ref_bin}"
+    cc -std=c11 -O2 -ffp-contract=off ${extra_flags} "$@" "${HOST_LINK_LIBS[@]}" -o "${ref_bin}"
     "${ref_bin}" > "${ref_out}"
     if [ "${name}" = "21_long_double_abi" ]; then
         sed 's/^sz=16 /sz=8 /' "${ref_out}" > "${ref_out}.norm" && mv "${ref_out}.norm" "${ref_out}"
@@ -701,7 +708,7 @@ echo "[test-wasm:${MODE}] testing wasm64 (memory64 + table64 + LP64) on wasmtime
 # 1. Dedicated test_wasm64.c (-O0/-O1/-O2) on wasmtime + node == native clang -O2
 W64_REF_BIN="${OUT_DIR}/test_wasm64_ref"
 W64_REF_OUT="${OUT_DIR}/test_wasm64_ref.out"
-cc -std=c11 -O2 -ffp-contract=off "${ROOT}/tests/wasm/test_wasm64.c" -lm -o "${W64_REF_BIN}"
+cc -std=c11 -O2 -ffp-contract=off "${ROOT}/tests/wasm/test_wasm64.c" "${HOST_LINK_LIBS[@]}" -o "${W64_REF_BIN}"
 "${W64_REF_BIN}" > "${W64_REF_OUT}"
 for opt in -O0 -O1 -O2; do
     W64_MOD="${OUT_DIR}/test_wasm64_${opt#-}.wasm"
@@ -763,7 +770,7 @@ for csrc in \
     bname="$(basename "${csrc}" .c)"
     ref_bin="${OUT_DIR}/w64_ref_${bname}"
     ref_out="${OUT_DIR}/w64_ref_${bname}.out"
-    cc -std=c11 -O2 -ffp-contract=off "${csrc}" -lm -o "${ref_bin}" 2>/dev/null
+    cc -std=c11 -O2 -ffp-contract=off "${csrc}" "${HOST_LINK_LIBS[@]}" -o "${ref_bin}" 2>/dev/null
     "${ref_bin}" > "${ref_out}"
     if [ "${bname}" = "21_long_double_abi" ]; then
         sed 's/^sz=16 /sz=8 /' "${ref_out}" > "${ref_out}.norm" && mv "${ref_out}.norm" "${ref_out}"
@@ -800,7 +807,7 @@ for tc in "${ROOT}/tests/safec/pass/"*.c; do
     tname="$(basename "${tc}" .c)"
     ref_bin="${OUT_DIR}/w64_sc_${tname}_ref"
     ref_out="${OUT_DIR}/w64_sc_${tname}_ref.out"
-    cc -std=c11 -O2 -idirafter "${ROOT}/include/zeus_builtin" -include "${ROOT}/include/zeus_builtin/safec.h" "${tc}" -lm -o "${ref_bin}" 2>/dev/null
+    cc -std=c11 -O2 -idirafter "${ROOT}/include/zeus_builtin" -include "${ROOT}/include/zeus_builtin/safec.h" "${tc}" "${HOST_LINK_LIBS[@]}" -o "${ref_bin}" 2>/dev/null
     "${ref_bin}" > "${ref_out}"
     wmod="${OUT_DIR}/w64_sc_${tname}.wasm"
     "${ZEUS}" --target=wasm64 -fsafe-c -O2 --verify-ir -isystem "${WASI_INC}" \

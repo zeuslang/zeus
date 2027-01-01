@@ -752,7 +752,7 @@ static void test_parallel_jobs(const char *dir) {
 
 static void test_flag_tool_modes_and_collisions(const char *dir) {
     const char *zeus = ZEUS_BIN_PATH;
-    char tdir[512], cmd[2048], wit_f[512], wit_h[512], out_bin[512], dbg_f[512];
+    char tdir[256], cmd[4096], wit_f[512], wit_h[512], out_bin[512], dbg_f[512];
     (void)snprintf(tdir, sizeof(tdir), "%s/tools", dir);
     (void)MKDIR_ONE(tdir);
 
@@ -802,7 +802,7 @@ static void test_flag_tool_modes_and_collisions(const char *dir) {
 
 static void test_instrument_functions(const char *dir) {
     const char *zeus = ZEUS_BIN_PATH;
-    char idir[512], src[512], bin0[512], bin2[512], cmd[2048];
+    char idir[256], src[512], bin0[512], bin2[512], cmd[4096];
     (void)snprintf(idir, sizeof(idir), "%s/inst", dir);
     (void)MKDIR_ONE(idir);
     (void)snprintf(src, sizeof(src), "%s/prof.c", idir);
@@ -860,8 +860,8 @@ static void test_instrument_functions(const char *dir) {
 
 static void test_m1_driver_gems(const char *dir) {
     const char *zeus = ZEUS_BIN_PATH;
-    char gdir[512], src[512], bad_src[512], lib_src[512], lib_o[512], exact_a[512];
-    char main_src[512], main_bin[512], tim_txt[512], tim_json[512], tim_file[512], cmd[2048];
+    char gdir[256], src[512], bad_src[512], lib_src[512], lib_o[512], exact_a[512];
+    char main_src[512], main_bin[512], tim_txt[512], tim_json[512], tim_file[512], cmd[4096];
     (void)snprintf(gdir, sizeof(gdir), "%s/m1_gems", dir);
     (void)MKDIR_ONE(gdir);
     (void)snprintf(src, sizeof(src), "%s/ok.c", gdir);
@@ -972,7 +972,7 @@ static void test_visibility_exports_and_toolchain_gems(const char *dir) {
     char gdir[256];
     (void)snprintf(gdir, sizeof(gdir), "%s/vis_gems", dir);
     (void)MKDIR_ONE(gdir);
-    char cmd[2048];
+    char cmd[4096];
 
     /* 1. Explicit visibility("default") overrides -fvisibility=hidden in object & shared lib */
     char vsrc[512], vobj[512], vlib[512], nm_out[512];

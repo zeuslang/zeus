@@ -4580,6 +4580,49 @@ uint32_t lower_expr(IrBuilder *b, const ZeusExpr *e) {
                     }
                     return emit_inst(b, IR_UMULH, IR_I64, a, bv, ZEUS_IR_NONE);
                 }
+                if (b->target->os == ZEUS_OS_WINDOWS && b->target->arch == ZEUS_ARCH_X86_64) {
+                    if (strncmp(cname, "__readgs", 8u) == 0 && e->call.arg_count >= 1u) {
+                        (void)lower_expr(b, e->call.args[0]);
+                        return emit_const_i(b, ty, 0u);
+                    }
+                    if (strncmp(cname, "__stos", 6u) == 0 && e->call.arg_count >= 3u) {
+                        uint32_t dst_v = lower_expr(b, e->call.args[0]);
+                        uint32_t val_v = lower_expr(b, e->call.args[1]);
+                        uint32_t cnt_v = lower_expr(b, e->call.args[2]);
+                        if (strcmp(cname, "__stosb") == 0) {
+                            if (b->fn->insts[val_v].type != IR_I32) {
+                                val_v = emit_inst(b, IR_ZEXT, IR_I32, val_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                            }
+                            if (b->fn->insts[cnt_v].type != IR_I64) {
+                                cnt_v = emit_inst(b, IR_ZEXT, IR_I64, cnt_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                            }
+                            uint32_t ap = zeus_ir_alloc_arg_pool(b->fn, 3u);
+                            b->fn->arg_pool[ap + 0u] = dst_v;
+                            b->fn->arg_pool[ap + 1u] = val_v;
+                            b->fn->arg_pool[ap + 2u] = cnt_v;
+                            ZeusType int_ty;
+                            memset(&int_ty, 0, sizeof(int_ty));
+                            int_ty.kind = TY_INT;
+                            int_ty.size = 4u;
+                            int_ty.align = 4u;
+                            ZeusIrCallInfo *ci = ZEUS_ARENA_NEW(b->arena, ZeusIrCallInfo);
+                            ci->arg_abis = ZEUS_ARENA_NEW_ARRAY(b->arena, ZeusAbiType, 3u);
+                            ci->arg_abis[0] = zeus_classify_abi_type(e->call.args[0]->type, b->target);
+                            ci->arg_abis[1] = zeus_classify_abi_type(&int_ty, b->target);
+                            ci->arg_abis[2] = zeus_classify_abi_type(e->call.args[2]->type, b->target);
+                            ci->ret_abi = ci->arg_abis[0];
+                            ci->fixed_arg_count = 3u;
+                            ZeusIrInst *ins = ir_alloc_inst(b->fn, IR_CALL, IR_PTR);
+                            ins->sym = zeus_intern(b->interner, "memset");
+                            ins->arg_start = ap;
+                            ins->arg_count = 3u;
+                            ins->call_ret_ptr = ZEUS_IR_NONE;
+                            ins->call = ci;
+                            ir_append_inst_b(b, ins->id);
+                        }
+                        return ZEUS_IR_NONE;
+                    }
+                }
             }
 
             /* Safe C zeroed malloc: lower malloc(sz) -> calloc(1, sz) */

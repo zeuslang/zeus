@@ -581,7 +581,7 @@ static int interp_vformat(FmtOut *o, const char *fmt, FmtArgStream *as) {
         } else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' ||
                    spec == 'g' || spec == 'G' || spec == 'a' || spec == 'A') {
             double dv = 0.0;
-#if defined(__aarch64__) && defined(__linux__)
+#if (defined(__aarch64__) && defined(__linux__)) || (defined(__riscv) && defined(__linux__)) || (defined(__x86_64__) && !defined(_WIN32))
             if (lmod == 5 && sizeof(long double) == 16u) {
                 long double ld = 0.0L;
                 if (as->va_ptr != NULL) {
@@ -2110,8 +2110,8 @@ ZeusStatus zeus_interp_ffi_call(ZeusInterpModule *im, const char *sym_name,
         return ZEUS_ERR_TRAP;
     }
 
-#if defined(__aarch64__) && defined(__linux__)
-    /* 8. ARM64 Linux IEEE-754 binary128 (long double) soft-float helpers */
+#if (defined(__aarch64__) || defined(__riscv)) && defined(__linux__)
+    /* 8. ARM64 / RISC-V Linux IEEE-754 binary128 (long double) soft-float helpers */
     if (sizeof(long double) == 16u && strncmp(fn, "__", 2u) == 0) {
         long double la = 0.0L, lb = 0.0L, lr = 0.0L;
         if (n >= 2u && args[0].ptr != NULL && args[1].ptr != NULL && ret_agg_ptr != NULL &&
@@ -2183,6 +2183,84 @@ ZeusStatus zeus_interp_ffi_call(ZeusInterpModule *im, const char *sym_name,
             if (strcmp(fn, "__fixunstfsi") == 0) { out_ret->u64[0] = (uint64_t)(uint32_t)la; return ZEUS_OK; }
             if (strcmp(fn, "__fixtfdi") == 0)    { out_ret->i64[0] = (int64_t)la; return ZEUS_OK; }
             if (strcmp(fn, "__fixunstfdi") == 0) { out_ret->u64[0] = (uint64_t)la; return ZEUS_OK; }
+        }
+    }
+#elif defined(__x86_64__) && !defined(_WIN32)
+    /* 8. x86_64 SysV 80-bit x87 extended-precision (long double) helpers */
+    if (sizeof(long double) == 16u && strncmp(fn, "__zeus_f80_", 11u) == 0) {
+        long double la = 0.0L, lb = 0.0L, lr = 0.0L;
+        if (n >= 2u && args[0].ptr != NULL && args[1].ptr != NULL && ret_agg_ptr != NULL &&
+            (strcmp(fn, "__zeus_f80_add") == 0 || strcmp(fn, "__zeus_f80_sub") == 0 ||
+             strcmp(fn, "__zeus_f80_mul") == 0 || strcmp(fn, "__zeus_f80_div") == 0)) {
+            if (ptr_checked &&
+                (!zeus_interp_module_ptr_valid(im, args[0].ptr, 16u, false) ||
+                 !zeus_interp_module_ptr_valid(im, args[1].ptr, 16u, false) ||
+                 !zeus_interp_module_ptr_valid(im, ret_agg_ptr, 16u, true))) {
+                return ZEUS_ERR_TRAP;
+            }
+            memcpy(&la, args[0].ptr, 16u);
+            memcpy(&lb, args[1].ptr, 16u);
+            if (strcmp(fn, "__zeus_f80_add") == 0)      { lr = la + lb; }
+            else if (strcmp(fn, "__zeus_f80_sub") == 0) { lr = la - lb; }
+            else if (strcmp(fn, "__zeus_f80_mul") == 0) { lr = la * lb; }
+            else                                        { lr = la / lb; }
+            memcpy(ret_agg_ptr, &lr, 16u);
+            out_ret->ptr = ret_agg_ptr;
+            return ZEUS_OK;
+        }
+        if (n >= 1u && args[0].ptr != NULL && ret_agg_ptr != NULL &&
+            strcmp(fn, "__zeus_f80_neg") == 0) {
+            if (ptr_checked &&
+                (!zeus_interp_module_ptr_valid(im, args[0].ptr, 16u, false) ||
+                 !zeus_interp_module_ptr_valid(im, ret_agg_ptr, 16u, true))) {
+                return ZEUS_ERR_TRAP;
+            }
+            memcpy(&la, args[0].ptr, 16u);
+            lr = -la;
+            memcpy(ret_agg_ptr, &lr, 16u);
+            out_ret->ptr = ret_agg_ptr;
+            return ZEUS_OK;
+        }
+        if (n >= 2u && args[0].ptr != NULL && args[1].ptr != NULL &&
+            strcmp(fn, "__zeus_f80_cmp") == 0) {
+            if (ptr_checked &&
+                (!zeus_interp_module_ptr_valid(im, args[0].ptr, 16u, false) ||
+                 !zeus_interp_module_ptr_valid(im, args[1].ptr, 16u, false))) {
+                return ZEUS_ERR_TRAP;
+            }
+            memcpy(&la, args[0].ptr, 16u);
+            memcpy(&lb, args[1].ptr, 16u);
+            if (la < lb)       { out_ret->i64[0] = -1; }
+            else if (la == lb) { out_ret->i64[0] = 0; }
+            else if (la > lb)  { out_ret->i64[0] = 1; }
+            else               { out_ret->i64[0] = 2; }
+            return ZEUS_OK;
+        }
+        if (n >= 1u && ret_agg_ptr != NULL &&
+            (strcmp(fn, "__zeus_f80_from_f64") == 0 ||
+             strcmp(fn, "__zeus_f80_from_i64") == 0 ||
+             strcmp(fn, "__zeus_f80_from_u64") == 0)) {
+            if (ptr_checked && !zeus_interp_module_ptr_valid(im, ret_agg_ptr, 16u, true)) {
+                return ZEUS_ERR_TRAP;
+            }
+            if (strcmp(fn, "__zeus_f80_from_f64") == 0)      { lr = (long double)args[0].f64[0]; }
+            else if (strcmp(fn, "__zeus_f80_from_i64") == 0) { lr = (long double)args[0].i64[0]; }
+            else                                             { lr = (long double)args[0].u64[0]; }
+            memcpy(ret_agg_ptr, &lr, 16u);
+            out_ret->ptr = ret_agg_ptr;
+            return ZEUS_OK;
+        }
+        if (n >= 1u && args[0].ptr != NULL &&
+            (strcmp(fn, "__zeus_f80_to_f64") == 0 ||
+             strcmp(fn, "__zeus_f80_to_i64") == 0 ||
+             strcmp(fn, "__zeus_f80_to_u64") == 0)) {
+            if (ptr_checked && !zeus_interp_module_ptr_valid(im, args[0].ptr, 16u, false)) {
+                return ZEUS_ERR_TRAP;
+            }
+            memcpy(&la, args[0].ptr, 16u);
+            if (strcmp(fn, "__zeus_f80_to_f64") == 0)      { out_ret->f64[0] = (double)la; return ZEUS_OK; }
+            else if (strcmp(fn, "__zeus_f80_to_i64") == 0) { out_ret->i64[0] = (int64_t)la; return ZEUS_OK; }
+            else                                           { out_ret->u64[0] = (uint64_t)la; return ZEUS_OK; }
         }
     }
 #endif

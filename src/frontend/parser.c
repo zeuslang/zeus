@@ -1393,6 +1393,14 @@ static void register_compiler_builtins(Parser *p) {
         {"_OSSwapInt16", p->ty_ushort, p->ty_ushort, false},
         {"_OSSwapInt32", p->ty_uint, p->ty_uint, false},
         {"_OSSwapInt64", p->ty_ullong, p->ty_ullong, false},
+        {"__stosb", p->ty_void, NULL, false},
+        {"__stosw", p->ty_void, NULL, false},
+        {"__stosd", p->ty_void, NULL, false},
+        {"__stosq", p->ty_void, NULL, false},
+        {"__readgsbyte", p->ty_uchar, p->ty_ulong, false},
+        {"__readgsword", p->ty_ushort, p->ty_ulong, false},
+        {"__readgsdword", p->ty_ulong, p->ty_ulong, false},
+        {"__readgsqword", p->ty_ullong, p->ty_ulong, false},
         {"__umulh", p->ty_ullong, p->ty_ullong, false},
         {"__builtin___clear_cache", p->ty_void, NULL, false},
         {"__builtin_wasm_memory_atomic_wait32", p->ty_int, NULL, false},
@@ -1405,6 +1413,11 @@ static void register_compiler_builtins(Parser *p) {
     for (size_t i = 0u; i < ZEUS_ARRAY_LEN(builtins); i++) {
         if (strncmp(builtins[i].name, "_OSSwapInt", 10u) == 0 &&
             !(p->target->os == ZEUS_OS_DARWIN && p->target->arch == ZEUS_ARCH_ARM64)) {
+            continue;
+        }
+        if ((strncmp(builtins[i].name, "__stos", 6u) == 0 ||
+             strncmp(builtins[i].name, "__readgs", 8u) == 0) &&
+            !(p->target->os == ZEUS_OS_WINDOWS && p->target->arch == ZEUS_ARCH_X86_64)) {
             continue;
         }
         ZeusType *fty = ZEUS_ARENA_NEW(arena, ZeusType);
@@ -1447,6 +1460,19 @@ static void register_compiler_builtins(Parser *p) {
             fty->param_types = ZEUS_ARENA_NEW_ARRAY(arena, ZeusType *, 3u);
             fty->param_types[0] = make_ptr_type(p, p->ty_void);
             fty->param_types[1] = p->ty_int;
+            fty->param_types[2] = get_size_t_type(p);
+            fty->param_count = 3u;
+        } else if (strcmp(builtins[i].name, "__stosb") == 0 ||
+                   strcmp(builtins[i].name, "__stosw") == 0 ||
+                   strcmp(builtins[i].name, "__stosd") == 0 ||
+                   strcmp(builtins[i].name, "__stosq") == 0) {
+            ZeusType *elem = p->ty_uchar;
+            if (builtins[i].name[6] == 'w') { elem = p->ty_ushort; }
+            else if (builtins[i].name[6] == 'd') { elem = p->ty_ulong; }
+            else if (builtins[i].name[6] == 'q') { elem = p->ty_ullong; }
+            fty->param_types = ZEUS_ARENA_NEW_ARRAY(arena, ZeusType *, 3u);
+            fty->param_types[0] = make_ptr_type(p, elem);
+            fty->param_types[1] = elem;
             fty->param_types[2] = get_size_t_type(p);
             fty->param_count = 3u;
         } else if (strcmp(builtins[i].name, "__builtin_copysign") == 0 ||
