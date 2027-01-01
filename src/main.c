@@ -1841,10 +1841,11 @@ int main(int argc, char **argv) {
         }
     }
 
-    if (argc == 1 && zeus_repl_stdin_is_tty()) {
-        int rc = zeus_repl_tui_main(argc, argv);
+    if (argc == 1) {
+        fprintf(stderr, "zeus: error: no input files\n"
+                        "Try 'zeus --help' for usage, or 'zeus repl' for the interactive REPL.\n");
         argvec_free(&exp_args);
-        return rc;
+        return 1;
     }
 
     ZeusContext *ctx = zeus_new();

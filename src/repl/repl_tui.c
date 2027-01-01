@@ -515,7 +515,7 @@ static void build_prompt(const ZeusRepl *r, bool continuation, bool color,
     bool sc = zeus_repl_get_safec(r);
     const char *badge = jit ? (sc ? "jit+safe" : "jit") : (sc ? "safe" : "interp");
     const char *bcol = jit ? (sc ? T_MAGENTA : T_YELLOW) : (sc ? T_GREEN : T_CYAN);
-    *out_plain_len = 6u + strlen(badge); /* "zeus[" + badge + "]> " */
+    *out_plain_len = 8u + strlen(badge); /* "zeus[" (5) + badge + "]> " (3) */
     if (color) {
         (void)snprintf(out_vis, vis_cap, T_BOLD "zeus" T_RESET "%s[%s]" T_RESET "> ", bcol, badge);
     } else {
@@ -616,19 +616,26 @@ static void ed_redraw_line(const ZeusRepl *r, const ZeusReplHistory *hist,
         ghost = zeus_repl_history_ghost(hist, line, llen);
     }
 
+    size_t cols = tui_term_cols();
+    size_t line_w = utf8_display_width(line, llen);
     char *hl = zeus_repl_highlight(line, llen, lcur, color);
     fputs("\r\x1b[2K", stdout);
     fputs(prompt, stdout);
     fputs(hl != NULL ? hl : line, stdout);
     free(hl);
-    if (ghost != NULL && ghost[0] != '\0') {
-        if (color) { fputs(T_DIM, stdout); }
-        fputs(ghost, stdout);
-        if (color) { fputs(T_RESET, stdout); }
+    if (ghost != NULL && ghost[0] != '\0' && cols > plen + line_w + 1u) {
+        size_t max_ghost = cols - (plen + line_w) - 1u;
+        size_t glen = strlen(ghost);
+        if (glen > max_ghost) { glen = max_ghost; }
+        if (glen > 0u) {
+            if (color) { fputs(T_DIM, stdout); }
+            (void)fwrite(ghost, 1u, glen, stdout);
+            if (color) { fputs(T_RESET, stdout); }
+        }
     }
 
     size_t target_col = plen + utf8_display_width(line, lcur);
-    fprintf(stdout, "\r\x1b[%zuC", target_col);
+    fprintf(stdout, "\r\x1b[%zuG", target_col + 1u);
     (void)fflush(stdout);
 }
 

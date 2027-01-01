@@ -1,14 +1,12 @@
 # Zeus Interactive C11 & Safe C REPL (`zeus --repl` & `ZeusRepl`)
 
-Zeus includes a zero-dependency ISO C11 interactive REPL available both as a terminal CLI (`zeus --repl`, or bare `zeus` on a TTY) and as an embeddable library API (`include/zeus_repl.h` inside both `libzeus.a` and iOS-safe `libzeus_interp.a`).
+Zeus includes a zero-dependency ISO C11 interactive REPL available both as a terminal CLI (`zeus repl` / `zeus --repl`) and as an embeddable library API (`include/zeus_repl.h` inside both `libzeus.a` and iOS-safe `libzeus_interp.a`).
 
 ## Quick Start
 
 ```bash
 # Launch interactive REPL (defaults to Safe C-ready bytecode interpreter at -O2)
 zeus repl
-# Or simply run `zeus` with no arguments on a TTY:
-zeus
 
 # Launch directly in Safe C mode or native W^X JIT mode
 zeus repl -fsafe-c
