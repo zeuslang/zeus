@@ -318,6 +318,18 @@ void define_typedef(Parser *p, ZeusStr name, ZeusType *ty, ZeusSourceLoc loc) {
         ty->kind == TY_PTR && name.ptr != NULL && strcmp(name.ptr, "__darwin_va_list") == 0) {
         ty = get_builtin_va_list_type(p);
     }
+    /* MinGW winpthreads / Win32 define mutex typedefs as scalar/pointer rather than
+     * a recognized struct tag; mark them as Safe C capabilities without mutating base types. */
+    if (p->safec_mode && p->cur_scope == p->global_scope && name.ptr != NULL &&
+        (strcmp(name.ptr, "pthread_mutex_t") == 0 ||
+         strcmp(name.ptr, "pthread_rwlock_t") == 0 ||
+         strcmp(name.ptr, "mtx_t") == 0 ||
+         strcmp(name.ptr, "SRWLOCK") == 0 ||
+         strcmp(name.ptr, "CRITICAL_SECTION") == 0)) {
+        ty = clone_type(p->arena, ty);
+        ZeusSafeCTypeMeta *m = safec_ensure_type_meta(p->arena, ty);
+        m->is_capability = true;
+    }
     if (p->cur_scope == p->global_scope) {
         if (ptrmap_get(&p->global_var_map, name) != NULL ||
             ptrmap_get(&p->global_enum_map, name) != NULL) {

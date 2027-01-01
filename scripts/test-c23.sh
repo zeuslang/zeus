@@ -6,7 +6,12 @@ MODE="${MODE:-debug}"
 ZEUS="${ROOT}/build/${MODE}/zeus"
 OUT_DIR="${ROOT}/build/${MODE}/c23_tests"
 CC="${CC:-cc}"
-REF_CC="${REF_CC:-$(command -v clang || command -v cc || command -v gcc)}"
+# GCC 13 does not accept -std=c23 (only -std=c2x); prefer clang when available for C23 ref builds.
+C23_REF_CC="$(command -v clang || echo "${REF_CC:-${CC}}")"
+C23_STD_FLAG="-std=c23"
+if ! "${C23_REF_CC}" -std=c23 -x c - -c -o /dev/null <<<'int x;' 2>/dev/null; then
+    C23_STD_FLAG="-std=c2x"
+fi
 
 if [ ! -x "${ZEUS}" ]; then
     MODE="${MODE}" bash "${ROOT}/scripts/build.sh"
@@ -26,7 +31,7 @@ PY
 echo "=== [test-c23] 1. Differential C23 corpus vs clang -std=c23 (AOT -O0/-O1/-O2 + JIT) ==="
 for tc in 01_c23_preproc_embed 02_c23_types_decls; do
     src="${ROOT}/tests/c23/${tc}.c"
-    "${REF_CC}" -std=c23 -O2 -w "${src}" -o "${OUT_DIR}/${tc}_ref"
+    "${C23_REF_CC}" "${C23_STD_FLAG}" -O2 -w "${src}" -o "${OUT_DIR}/${tc}_ref"
     "${OUT_DIR}/${tc}_ref" > "${OUT_DIR}/${tc}_ref.out"
     for opt in O0 O1 O2; do
         "${ZEUS}" -std=c23 -${opt} --verify-ir "${src}" -o "${OUT_DIR}/${tc}_${opt}"
