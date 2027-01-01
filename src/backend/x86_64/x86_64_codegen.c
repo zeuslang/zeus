@@ -809,7 +809,23 @@ static bool emit_x64_function(const ZeusIrFunc *fn, const ZeusTarget *target,
         }
     }
 
-    /* Save incoming fixed parameters into their SSA destinations / allocas */
+    /* Save incoming fixed parameters into their SSA destinations / allocas.
+     * Emit in 5 interference-free phases so register-allocated destinations
+     * (e.g. arg0 -> R9 when arg2 arrives in R9 on Win64 sret) never clobber
+     * unread incoming argument registers. */
+    uint8_t gp_src[16], gp_dst[16];
+    uint32_t gp_cnt = 0u;
+    uint8_t fp_src[16], fp_dst[16];
+    bool fp_f64[16];
+    uint32_t fp_cnt = 0u;
+    uint32_t gp2xmm_ids[16];
+    uint8_t gp2xmm_src[16];
+    uint32_t gp2xmm_cnt = 0u;
+    uint32_t stk_ids[32];
+    uint32_t stk_idx[32];
+    uint32_t stk_cnt = 0u;
+
+    /* Phase 1: aggregate params and stack-spilled register-incoming scalar params */
     for (uint32_t cur = fn->blocks[0].first_inst; cur != ZEUS_IR_NONE;
          cur = fn->insts[cur].next_inst) {
         const ZeusIrInst *ins = &fn->insts[cur];
@@ -824,20 +840,49 @@ static bool emit_x64_function(const ZeusIrFunc *fn, const ZeusTarget *target,
 
         if (pa->kind == ABI_SCALAR) {
             if (pl->kind == X64_ARG_GP) {
-                if (!zeus_x64_store_val_gp(&g, cur, pl->reg[0])) { goto fail; }
-            } else if (pl->kind == X64_ARG_FP) {
-                if (!zeus_x64_store_val_fp(&g, cur, pl->is_f64, pl->reg[0])) { goto fail; }
-            } else {
-                int32_t coff = 16 + (int32_t)pl->stack_off;
-                if (zeus_ir_type_is_float((ZeusIrType)ins->type)) {
-                    if (!x64_load_fp(b, pl->is_f64, X64_XMM0, X64_RBP, coff) ||
-                        !zeus_x64_store_val_fp(&g, cur, pl->is_f64, X64_XMM0)) {
-                        goto fail;
+                if (g.val_reg[cur] >= 0) {
+                    if ((uint32_t)g.val_reg[cur] != pl->reg[0] && gp_cnt < 16u) {
+                        gp_src[gp_cnt] = (uint8_t)pl->reg[0];
+                        gp_dst[gp_cnt] = (uint8_t)g.val_reg[cur];
+                        gp_cnt++;
+                    }
+                } else if (g.val_xmm[cur] >= 0) {
+                    if (gp2xmm_cnt < 16u) {
+                        gp2xmm_ids[gp2xmm_cnt] = cur;
+                        gp2xmm_src[gp2xmm_cnt] = (uint8_t)pl->reg[0];
+                        gp2xmm_cnt++;
                     }
                 } else {
-                    if (!x64_load_mem(b, 8u, false, X64_RAX, X64_RBP, coff) ||
-                        !zeus_x64_store_val_gp(&g, cur, X64_RAX)) {
-                        goto fail;
+                    if (!zeus_x64_store_val_gp(&g, cur, pl->reg[0])) { goto fail; }
+                }
+            } else if (pl->kind == X64_ARG_FP) {
+                if (g.val_xmm[cur] >= 0) {
+                    if ((uint32_t)g.val_xmm[cur] != pl->reg[0] && fp_cnt < 16u) {
+                        fp_src[fp_cnt] = (uint8_t)pl->reg[0];
+                        fp_dst[fp_cnt] = (uint8_t)g.val_xmm[cur];
+                        fp_f64[fp_cnt] = pl->is_f64;
+                        fp_cnt++;
+                    }
+                } else {
+                    if (!zeus_x64_store_val_fp(&g, cur, pl->is_f64, pl->reg[0])) { goto fail; }
+                }
+            } else {
+                if (stk_cnt < 32u) {
+                    stk_ids[stk_cnt] = cur;
+                    stk_idx[stk_cnt] = idx;
+                    stk_cnt++;
+                } else {
+                    int32_t coff = 16 + (int32_t)pl->stack_off;
+                    if (zeus_ir_type_is_float((ZeusIrType)ins->type)) {
+                        if (!x64_load_fp(b, pl->is_f64, X64_XMM15, X64_RBP, coff) ||
+                            !zeus_x64_store_val_fp(&g, cur, pl->is_f64, X64_XMM15)) {
+                            goto fail;
+                        }
+                    } else {
+                        if (!x64_load_mem(b, 8u, false, X64_RAX, X64_RBP, coff) ||
+                            !zeus_x64_store_val_gp(&g, cur, X64_RAX)) {
+                            goto fail;
+                        }
                     }
                 }
             }
@@ -884,6 +929,81 @@ static bool emit_x64_function(const ZeusIrFunc *fn, const ZeusTarget *target,
                     !zeus_x64_emit_memcpy_inline(b, X64_R10, X64_RAX, pl->size)) {
                     goto fail;
                 }
+            }
+        }
+    }
+
+    /* Phase 2: parallel copy of FP register-to-register scalar parameters (scratch: XMM15) */
+    while (fp_cnt > 0u) {
+        int ready = -1;
+        for (uint32_t i = 0u; i < fp_cnt; i++) {
+            bool blocked = false;
+            for (uint32_t j = 0u; j < fp_cnt; j++) {
+                if (j != i && fp_src[j] == fp_dst[i]) { blocked = true; break; }
+            }
+            if (!blocked) { ready = (int)i; break; }
+        }
+        if (ready >= 0) {
+            uint32_t ri = (uint32_t)ready;
+            if (!x64_movfp_rr(b, fp_f64[ri], fp_dst[ri], fp_src[ri])) { goto fail; }
+            fp_src[ri] = fp_src[fp_cnt - 1u];
+            fp_dst[ri] = fp_dst[fp_cnt - 1u];
+            fp_f64[ri] = fp_f64[fp_cnt - 1u];
+            fp_cnt--;
+        } else {
+            uint8_t saved = fp_src[0];
+            if (!x64_movfp_rr(b, true, X64_XMM15, saved)) { goto fail; }
+            for (uint32_t i = 0u; i < fp_cnt; i++) {
+                if (fp_src[i] == saved) { fp_src[i] = X64_XMM15; }
+            }
+        }
+    }
+
+    /* Phase 3: GP-to-XMM scalar parameters (safe after FP params moved, before GP moves) */
+    for (uint32_t i = 0u; i < gp2xmm_cnt; i++) {
+        if (!zeus_x64_store_val_gp(&g, gp2xmm_ids[i], gp2xmm_src[i])) { goto fail; }
+    }
+
+    /* Phase 4: parallel copy of GP register-to-register scalar parameters (scratch: RAX) */
+    while (gp_cnt > 0u) {
+        int ready = -1;
+        for (uint32_t i = 0u; i < gp_cnt; i++) {
+            bool blocked = false;
+            for (uint32_t j = 0u; j < gp_cnt; j++) {
+                if (j != i && gp_src[j] == gp_dst[i]) { blocked = true; break; }
+            }
+            if (!blocked) { ready = (int)i; break; }
+        }
+        if (ready >= 0) {
+            uint32_t ri = (uint32_t)ready;
+            if (!x64_mov_rr(b, true, gp_dst[ri], gp_src[ri])) { goto fail; }
+            gp_src[ri] = gp_src[gp_cnt - 1u];
+            gp_dst[ri] = gp_dst[gp_cnt - 1u];
+            gp_cnt--;
+        } else {
+            uint8_t saved = gp_src[0];
+            if (!x64_mov_rr(b, true, X64_RAX, saved)) { goto fail; }
+            for (uint32_t i = 0u; i < gp_cnt; i++) {
+                if (gp_src[i] == saved) { gp_src[i] = X64_RAX; }
+            }
+        }
+    }
+
+    /* Phase 5: stack-incoming scalar parameters (safe after all register params moved) */
+    for (uint32_t i = 0u; i < stk_cnt; i++) {
+        uint32_t cur = stk_ids[i];
+        const ZeusIrInst *ins = &fn->insts[cur];
+        const X64ArgLoc *pl = &param_locs[stk_idx[i]];
+        int32_t coff = 16 + (int32_t)pl->stack_off;
+        if (zeus_ir_type_is_float((ZeusIrType)ins->type)) {
+            if (!x64_load_fp(b, pl->is_f64, X64_XMM15, X64_RBP, coff) ||
+                !zeus_x64_store_val_fp(&g, cur, pl->is_f64, X64_XMM15)) {
+                goto fail;
+            }
+        } else {
+            if (!x64_load_mem(b, 8u, false, X64_RAX, X64_RBP, coff) ||
+                !zeus_x64_store_val_gp(&g, cur, X64_RAX)) {
+                goto fail;
             }
         }
     }

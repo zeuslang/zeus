@@ -1,7 +1,7 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
-#if !defined(__wasi__)
+#if !defined(__wasi__) && !defined(_WIN32)
 #include <netdb.h>
 #include <sys/socket.h>
 #endif
@@ -14,7 +14,7 @@
 /* ZEUS-046 part 1: getaddrinfo(host, NULL, &hints, &res) and getaddrinfo(NULL, serv, ...)
  * must NOT emit an unconditional NT runtime trap when either optional string arg is NULL. */
 static int lookup_ipv4_null_serv(const char *__null_terminated host) {
-#if defined(__wasi__)
+#if defined(__wasi__) || defined(_WIN32)
     return (host != NULL && host[0] != '\0') ? 1 : 0;
 #else
     struct addrinfo hints = { 0 };
@@ -34,7 +34,7 @@ static int lookup_ipv4_null_serv(const char *__null_terminated host) {
 /* ZEUS-046 part 1b: snprintf(NULL, 0, ...) & strtok_r(NULL, ...) accept optional NULL. */
 static int check_optional_nulls(void) {
     int n = snprintf(NULL, 0u, "val=%d", 42);
-#if defined(__wasi__)
+#if defined(__wasi__) || defined(_WIN32)
     int cnt = 3;
 #else
     char buf[16] = "a,b,c";

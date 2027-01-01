@@ -1821,11 +1821,11 @@ missing = sorted(m for m in macros if not re.search(rf'\b{re.escape(m)}\b', src)
 if missing:
     raise SystemExit(f"safec.h macros missing from strict C11 erasure test: {missing}")
 PYEOF
-cc -std=c11 -Wall -Wextra -Werror -Wpedantic -Wcast-qual -I"${ROOT}/include/zeus_builtin" \
+"${CLANG_PED_CC}" -std=c11 -Wall -Wextra -Werror -Wpedantic -Wcast-qual -I"${ROOT}/include/zeus_builtin" \
     "${ERASURE_SRC}" -o "${OUT_DIR}/safec_erasure_c1"
-cc -std=c11 -Wall -Wextra -Werror -Wpedantic -Wcast-qual -DSAFEC_INCLUDE_FIRST=1 \
+"${CLANG_PED_CC}" -std=c11 -Wall -Wextra -Werror -Wpedantic -Wcast-qual -DSAFEC_INCLUDE_FIRST=1 \
     -I"${ROOT}/include/zeus_builtin" "${ERASURE_SRC}" -o "${OUT_DIR}/safec_erasure_c2"
-cc -std=c11 -Wall -Wextra -Werror -Wpedantic -Wcast-qual -DZEUS_SAFEC_FORCE_ISO_C11_TAKE=1 \
+"${CLANG_PED_CC}" -std=c11 -Wall -Wextra -Werror -Wpedantic -Wcast-qual -DZEUS_SAFEC_FORCE_ISO_C11_TAKE=1 \
     -I"${ROOT}/include/zeus_builtin" "${ERASURE_SRC}" -o "${OUT_DIR}/safec_erasure_iso"
 "${ZEUS}" -O2 --verify-ir "${ERASURE_SRC}" -o "${OUT_DIR}/safec_erasure_zplain"
 "${OUT_DIR}/safec_erasure_c1" > "${OUT_DIR}/safec_erasure_c1.out"

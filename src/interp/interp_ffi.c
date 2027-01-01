@@ -789,7 +789,7 @@ static bool interp_is_io_or_env_fn(const char *fn) {
         "printf", "fprintf", "vprintf", "vfprintf", "puts", "putchar",
         "fputs", "fputc", "fflush", "fwrite", "fread", "fopen", "fclose",
         "fseek", "ftell", "fgetc", "fgets", "feof", "ferror",
-        "__acrt_iob_func", "getenv", "clock", "time", "rand", "srand"
+        "__acrt_iob_func", "getenv", "clock", "time", "_time64", "rand", "srand"
     };
     for (size_t i = 0u; i < ZEUS_ARRAY_LEN(k_io_fns); i++) {
         if (strcmp(fn, k_io_fns[i]) == 0) { return true; }
@@ -2070,7 +2070,7 @@ ZeusStatus zeus_interp_ffi_call(ZeusInterpModule *im, const char *sym_name,
         return ZEUS_OK;
     }
     if (strcmp(fn, "clock") == 0)               { out_ret->i64[0] = (int64_t)clock(); return ZEUS_OK; }
-    if (strcmp(fn, "time") == 0 && n >= 1u) {
+    if ((strcmp(fn, "time") == 0 || strcmp(fn, "_time64") == 0) && n >= 1u) {
         if (args[0].ptr != NULL && ptr_checked &&
             !zeus_interp_module_ptr_valid(im, args[0].ptr, sizeof(time_t), true)) {
             return ZEUS_ERR_TRAP;
