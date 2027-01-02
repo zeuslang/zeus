@@ -1582,6 +1582,7 @@ static void handle_hover(LspServer *srv, const ZeusJsonVal *id, const ZeusJsonVa
                 if (fn->safec->requires_locks != NULL) { (void)zeus_buf_push_str(&md, "\n\n**Safe C:** `_Requires_lock`"); }
                 if (fn->safec->acquires_locks != NULL) { (void)zeus_buf_push_str(&md, "\n\n**Safe C:** `_Acquires_lock`"); }
                 if (fn->safec->releases_locks != NULL) { (void)zeus_buf_push_str(&md, "\n\n**Safe C:** `_Releases_lock`"); }
+                if (fn->safec->excludes_locks != NULL) { (void)zeus_buf_push_str(&md, "\n\n**Safe C:** `_Excludes`"); }
             }
             append_safec_type_meta(&md, fn->type->ret);
             zeus_buf_free(&sig);

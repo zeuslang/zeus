@@ -112,6 +112,9 @@
 #define _Requires(...) _Requires_lock(__VA_ARGS__)
 #define _Acquires(...) _Acquires_lock(__VA_ARGS__)
 #define _Releases(...) _Releases_lock(__VA_ARGS__)
+#define _Excludes(...) __attribute__((locks_excluded(__VA_ARGS__)))
+#define _Acquired_before(...) __attribute__((acquired_before(__VA_ARGS__)))
+#define _Acquired_after(...) __attribute__((acquired_after(__VA_ARGS__)))
 #define _Lock_rank(n) __attribute__((safec_lock_rank(n)))
 #define _Send [[clang::annotate_type("safec_send")]]
 
@@ -320,6 +323,9 @@ static inline void *__zeus_sc_take_ptr(void *slot, void *s) {
 #define _Requires(...)
 #define _Acquires(...)
 #define _Releases(...)
+#define _Excludes(...)
+#define _Acquired_before(...)
+#define _Acquired_after(...)
 #define _Lock_rank(n)
 #define _Send
 

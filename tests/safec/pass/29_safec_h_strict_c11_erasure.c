@@ -384,6 +384,20 @@ static int consume_send(int *_Owned _Send p) {
 
 static const int k_pt_target = 0;
 
+static struct TestMutex g_ord_b;
+static struct TestMutex g_ord_a _Acquired_before(g_ord_b) = { 0 };
+static struct TestMutex g_ord_b = { 0 };
+static struct TestMutex g_ord_c _Acquired_after(g_ord_b) = { 0 };
+
+static void exercise_lock_order(void) _Excludes(&g_ord_a, &g_ord_b, &g_ord_c) {
+    mtx_lock(&g_ord_a);
+    mtx_lock(&g_ord_b);
+    mtx_lock(&g_ord_c);
+    mtx_unlock(&g_ord_c);
+    mtx_unlock(&g_ord_b);
+    mtx_unlock(&g_ord_a);
+}
+
 static int exercise_locks_and_send(void) {
     LockBox lb = { { 0 }, { 0 }, 7, 15, &k_pt_target };
     mtx_lock(&lb.outer);
@@ -392,6 +406,7 @@ static int exercise_locks_and_send(void) {
     int v2 = read_inner(&lb);
     mtx_unlock2(&lb.inner);
     mtx_unlock(&lb.outer);
+    exercise_lock_order();
 
     int *_Owned _Nullable sp = malloc(sizeof(int));
     int v3 = 0;

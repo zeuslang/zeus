@@ -1457,6 +1457,37 @@ if cc "${OUT_DIR}/c17_m2_def.o" "${OUT_DIR}/c17_m2_bad_flow.o" -o "${OUT_DIR}/c1
     echo "[test-safec:${MODE}] FAIL: Campaign 17 M2 cross-TU _Out/_Inout mismatch linked!" >&2
     exit 1
 fi
+# Cross-TU _Excludes lock-order contract link hash check
+cat > "${OUT_DIR}/lock_excl_def.c" << 'EOF'
+#include <safec.h>
+struct _Capability("mutex") ExclMu { int s; };
+__unsafe static void excl_lock(struct ExclMu *__single m) _Acquires(m) { m->s = 1; }
+__unsafe static void excl_unlock(struct ExclMu *__single m) _Releases(m) { m->s = 0; }
+struct ExclMu g_excl_a = { 0 };
+void excl_worker(void) _Excludes(&g_excl_a);
+void excl_worker(void) _Excludes(&g_excl_a) { excl_lock(&g_excl_a); excl_unlock(&g_excl_a); }
+EOF
+cat > "${OUT_DIR}/lock_excl_ok.c" << 'EOF'
+#include <safec.h>
+struct _Capability("mutex") ExclMu { int s; };
+extern struct ExclMu g_excl_a;
+extern void excl_worker(void) _Excludes(&g_excl_a);
+int main(void) { excl_worker(); return 0; }
+EOF
+cat > "${OUT_DIR}/lock_excl_bad.c" << 'EOF'
+#include <safec.h>
+extern void excl_worker(void);
+int main(void) { excl_worker(); return 0; }
+EOF
+"${ZEUS}" -fsafe-c -O1 -c "${OUT_DIR}/lock_excl_def.c" -o "${OUT_DIR}/lock_excl_def.o"
+"${ZEUS}" -fsafe-c -O1 -c "${OUT_DIR}/lock_excl_ok.c" -o "${OUT_DIR}/lock_excl_ok.o"
+"${ZEUS}" -fsafe-c -O1 -c "${OUT_DIR}/lock_excl_bad.c" -o "${OUT_DIR}/lock_excl_bad.o"
+cc "${OUT_DIR}/lock_excl_def.o" "${OUT_DIR}/lock_excl_ok.o" -o "${OUT_DIR}/lock_excl_ok"
+"${OUT_DIR}/lock_excl_ok"
+if cc "${OUT_DIR}/lock_excl_def.o" "${OUT_DIR}/lock_excl_bad.o" -o "${OUT_DIR}/lock_excl_bad" >/dev/null 2>&1; then
+    echo "[test-safec:${MODE}] FAIL: cross-TU _Excludes mismatch linked!" >&2
+    exit 1
+fi
 CLANG_PED_CC="$(command -v clang || echo "${CC:-cc}")"
 "${CLANG_PED_CC}" -std=c11 -Wall -Wextra -Werror -Wpedantic -Wno-nullability-extension -I"${ROOT}/include/zeus_builtin" \
     "${ROOT}/tests/safec/pass/23_campaign17_m2_contracts.c" -o "${OUT_DIR}/c17_m2_clang_pedantic"

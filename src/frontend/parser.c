@@ -864,10 +864,14 @@ static bool parse_top_level(Parser *p) {
                     bool prev_has_lock = fn->safec != NULL &&
                                          (fn->safec->requires_locks != NULL ||
                                           fn->safec->acquires_locks != NULL ||
-                                          fn->safec->releases_locks != NULL);
+                                          fn->safec->releases_locks != NULL ||
+                                          fn->safec->excludes_locks != NULL);
                     bool new_has_lock = (decl_attrs.sc.requires_locks != NULL ||
                                          decl_attrs.sc.acquires_locks != NULL ||
-                                         decl_attrs.sc.releases_locks != NULL);
+                                         decl_attrs.sc.releases_locks != NULL ||
+                                         decl_attrs.sc.excludes_locks != NULL);
+                    bool prev_has_excl = fn->safec != NULL && fn->safec->excludes_locks != NULL;
+                    bool new_has_excl = (decl_attrs.sc.excludes_locks != NULL);
                     bool new_has_pre = (decl_attrs.sc.pre_conds != NULL);
                     bool new_has_post = (decl_attrs.sc.post_conds != NULL);
                     /* Check promise additions/changes on redeclarations */
@@ -885,7 +889,7 @@ static bool parse_top_level(Parser *p) {
                         fm->redecl_alloc_size_mismatch = true;
                         fm->redecl_mismatch_loc = dloc;
                     }
-                    if (new_has_lock && !prev_has_lock) {
+                    if ((new_has_lock && !prev_has_lock) || (new_has_excl && !prev_has_excl)) {
                         ZeusSafeCFuncMeta *fm = safec_ensure_func_meta(p->decl_arena, fn);
                         fm->redecl_lock_mismatch = true;
                         fm->redecl_mismatch_loc = dloc;
@@ -1836,6 +1840,9 @@ static bool zeus_parse_impl(ZeusTokenList *tokens, const ZeusTarget *target,
 
     /* N1570 §6.9.2p3: tentative definition with internal linkage must not have incomplete type */
     if (!p.had_error && !(use_stream && !p.stream_active)) {
+        if (p.safec_mode) {
+            safec_resolve_global_lock_orders(&p);
+        }
         for (ZeusGlobal *g = p.global_head; g != NULL; g = g->next) {
             if (g->is_static && !g->is_extern && g->init == NULL &&
                 refresh_tag_type(g->type)->is_incomplete) {

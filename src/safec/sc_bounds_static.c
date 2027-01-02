@@ -62,6 +62,10 @@ typedef struct DbmEnv {
     uint8_t *is_count_var;
     uint8_t *is_addr_taken;
     uint32_t var_cap;
+
+    /* _Post() parameter immutability tracking (params mutated in __unsafe lose entry-value equality) */
+    const uint8_t *post_param_clobbered;
+    uint32_t post_param_count;
 } DbmEnv;
 
 typedef struct DbmMatrix {
@@ -1161,6 +1165,11 @@ static LinTerm extract_linear_subst_ex(const DbmEnv *env, const DbmMatrix *m, co
             return t;
         }
         /* Inside callee body: map param or local var to DBM slot */
+        if (e->var->is_param && env->post_param_clobbered != NULL &&
+            e->var->param_idx < env->post_param_count &&
+            env->post_param_clobbered[e->var->param_idx] != 0u) {
+            return t;
+        }
         uint32_t vid = e->var->id;
         if (e->var->is_param && env->cfg != NULL && env->cfg->func != NULL &&
             e->var->param_idx < env->cfg->func->param_count &&
@@ -2390,9 +2399,43 @@ static bool dbm_prove_deref(const DbmMatrix *m, const DbmEnv *env, const ZeusExp
             }
         }
         if (!was_unscaled || unscaled == NULL) { return false; }
-        if (unscaled->kind == EXPR_CAST && unscaled->cast.is_implicit &&
-            unscaled->cast.operand != NULL) {
+        while (unscaled->kind == EXPR_CAST && unscaled->cast.is_implicit &&
+               unscaled->cast.operand != NULL) {
             unscaled = unscaled->cast.operand;
+        }
+        /* Direct call index `arr[clamp_index(i, 4)]` proven via callee _Post() */
+        if (unscaled->kind == EXPR_CALL && unscaled->call.callee != NULL &&
+            base_i.offset.var == 0u && env->nv < SC_DBM_MAX_VARS) {
+            const ZeusExpr *ce = unscaled->call.callee;
+            while (ce != NULL && ce->kind == EXPR_CAST && ce->cast.is_implicit) {
+                ce = ce->cast.operand;
+            }
+            const ZeusFunc *cf = (ce != NULL && ce->kind == EXPR_FUNC_REF) ? ce->func_ref : NULL;
+            if (cf != NULL && cf->safec != NULL && cf->safec->post_conds != NULL &&
+                cf->type != NULL && cf->type->ret != NULL && zeus_type_is_integer(cf->type->ret)) {
+                DbmEnv tmp_env = *env;
+                uint32_t scratch_dv = dbm_find_or_add(&tmp_env, DBMV_RET, UINT32_MAX - 1u, NULL,
+                                                      cf->type->ret, cf->type->ret->is_unsigned);
+                if (scratch_dv != 0u && scratch_dv < tmp_env.nv) {
+                    uint32_t onv = env->nv;
+                    uint32_t nnv = tmp_env.nv;
+                    DbmMatrix tmp_m = {true,
+                                       ZEUS_ARENA_NEW_ARRAY(env->sc->arena, int64_t, nnv * nnv),
+                                       {m->sym_valid[0], m->sym_valid[1]},
+                                       m->ovf_valid_mask};
+                    dbm_init_top(&tmp_m, nnv);
+                    for (uint32_t ri = 0u; ri < onv; ri++) {
+                        memcpy(&tmp_m.d[ri * nnv], &m->d[ri * onv], onv * sizeof(int64_t));
+                    }
+                    dbm_seed_var_bounds(&tmp_m, &tmp_env, scratch_dv);
+                    dbm_seed_call_post(&tmp_m, &tmp_env, unscaled, scratch_dv);
+                    LinTerm call_off = {true, scratch_dv, base_i.offset.c};
+                    if (dbm_check_lin_cmp(&tmp_m, nnv, BIN_GE, call_off, zero) &&
+                        dbm_check_lin_cmp(&tmp_m, nnv, BIN_LT, call_off, base_i.len)) {
+                        return true;
+                    }
+                }
+            }
         }
         /* P2-3 / C18 M1: `buf[off + i]` or `(buf + off)[i]` where:
          *  - `__builtin_add_overflow(off, n, &end)` proved `off + n == end <= len` and `0 <= i < n`, OR
@@ -3739,6 +3782,156 @@ static bool op_is_coupled_field_pair(const ScBlock *blk, uint32_t oi) {
     return false;
 }
 
+static void collect_post_param_refs(const ZeusExpr *e, uint8_t *used, uint32_t param_count) {
+    if (e == NULL || used == NULL) { return; }
+    switch (e->kind) {
+        case EXPR_VAR:
+            if (e->var != NULL && e->var->is_param && e->var->param_idx < param_count) {
+                used[e->var->param_idx] = 1u;
+            }
+            break;
+        case EXPR_UNARY:
+        case EXPR_POST_INC:
+        case EXPR_POST_DEC:
+            collect_post_param_refs(e->unary.operand, used, param_count);
+            break;
+        case EXPR_BINARY:
+            collect_post_param_refs(e->binary.lhs, used, param_count);
+            collect_post_param_refs(e->binary.rhs, used, param_count);
+            break;
+        case EXPR_CAST:
+            collect_post_param_refs(e->cast.operand, used, param_count);
+            break;
+        case EXPR_TERNARY:
+            collect_post_param_refs(e->ternary.cond, used, param_count);
+            collect_post_param_refs(e->ternary.then_expr, used, param_count);
+            collect_post_param_refs(e->ternary.else_expr, used, param_count);
+            break;
+        case EXPR_MEMBER:
+            collect_post_param_refs(e->member.base, used, param_count);
+            break;
+        case EXPR_CALL:
+            collect_post_param_refs(e->call.callee, used, param_count);
+            for (uint32_t i = 0u; i < e->call.arg_count; i++) {
+                collect_post_param_refs(e->call.args[i], used, param_count);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+static const ZeusVar *unwrap_param_lvalue(const ZeusExpr *e) {
+    while (e != NULL && e->kind == EXPR_CAST && e->cast.is_implicit) {
+        e = e->cast.operand;
+    }
+    if (e != NULL && e->kind == EXPR_VAR && e->var != NULL && e->var->is_param) {
+        return e->var;
+    }
+    return NULL;
+}
+
+static void check_post_param_mut_init(ScContext *sc, const ZeusFunc *fn, const ZeusInit *init,
+                                      const uint8_t *used, uint8_t *clobbered,
+                                      uint32_t param_count);
+
+static void check_post_param_mut_expr(ScContext *sc, const ZeusFunc *fn, const ZeusExpr *e,
+                                      const uint8_t *used, uint8_t *clobbered,
+                                      uint32_t param_count) {
+    if (e == NULL) { return; }
+    switch (e->kind) {
+        case EXPR_ASSIGN: {
+            const ZeusVar *pv = unwrap_param_lvalue(e->assign.lhs);
+            if (pv != NULL && pv->param_idx < param_count && used[pv->param_idx] != 0u) {
+                clobbered[pv->param_idx] = 1u;
+                (void)sc_errorf(sc, 54u, e->loc, false,
+                                "copy the parameter to a local variable instead of modifying it; callers read _Post() using the argument value they passed",
+                                "parameter '%s' is referenced in _Post() of '%s' and cannot be modified",
+                                pv->name.ptr != NULL ? pv->name.ptr : "",
+                                fn->name.ptr != NULL ? fn->name.ptr : "");
+            }
+            check_post_param_mut_expr(sc, fn, e->assign.lhs, used, clobbered, param_count);
+            check_post_param_mut_expr(sc, fn, e->assign.rhs, used, clobbered, param_count);
+            break;
+        }
+        case EXPR_UNARY:
+        case EXPR_POST_INC:
+        case EXPR_POST_DEC: {
+            bool mut_op = (e->kind == EXPR_POST_INC || e->kind == EXPR_POST_DEC ||
+                           e->unary.op == UN_PRE_INC || e->unary.op == UN_PRE_DEC ||
+                           e->unary.op == UN_ADDR);
+            if (mut_op) {
+                const ZeusVar *pv = unwrap_param_lvalue(e->unary.operand);
+                if (pv != NULL && pv->param_idx < param_count && used[pv->param_idx] != 0u) {
+                    clobbered[pv->param_idx] = 1u;
+                    const char *what = (e->kind == EXPR_UNARY && e->unary.op == UN_ADDR)
+                                               ? "have its address taken"
+                                               : "be modified";
+                        (void)sc_errorf(sc, 54u, e->loc, false,
+                                        "copy the parameter to a local variable instead; callers read _Post() using the argument value they passed",
+                                        "parameter '%s' is referenced in _Post() of '%s' and cannot %s",
+                                        pv->name.ptr != NULL ? pv->name.ptr : "",
+                                        fn->name.ptr != NULL ? fn->name.ptr : "",
+                                        what);
+                }
+            }
+            check_post_param_mut_expr(sc, fn, e->unary.operand, used, clobbered, param_count);
+            break;
+        }
+        case EXPR_BINARY:
+            check_post_param_mut_expr(sc, fn, e->binary.lhs, used, clobbered, param_count);
+            check_post_param_mut_expr(sc, fn, e->binary.rhs, used, clobbered, param_count);
+            break;
+        case EXPR_TERNARY:
+            check_post_param_mut_expr(sc, fn, e->ternary.cond, used, clobbered, param_count);
+            check_post_param_mut_expr(sc, fn, e->ternary.then_expr, used, clobbered, param_count);
+            check_post_param_mut_expr(sc, fn, e->ternary.else_expr, used, clobbered, param_count);
+            break;
+        case EXPR_CAST:
+            check_post_param_mut_expr(sc, fn, e->cast.operand, used, clobbered, param_count);
+            break;
+        case EXPR_COMMA:
+            check_post_param_mut_expr(sc, fn, e->comma.lhs, used, clobbered, param_count);
+            check_post_param_mut_expr(sc, fn, e->comma.rhs, used, clobbered, param_count);
+            break;
+        case EXPR_MEMBER:
+            check_post_param_mut_expr(sc, fn, e->member.base, used, clobbered, param_count);
+            break;
+        case EXPR_CALL:
+            check_post_param_mut_expr(sc, fn, e->call.callee, used, clobbered, param_count);
+            for (uint32_t i = 0u; i < e->call.arg_count; i++) {
+                check_post_param_mut_expr(sc, fn, e->call.args[i], used, clobbered, param_count);
+            }
+            break;
+        case EXPR_COMPOUND_LIT:
+            check_post_param_mut_init(sc, fn, e->compound_lit.init, used, clobbered, param_count);
+            break;
+        case EXPR_SAFEC_TAKE:
+            check_post_param_mut_expr(sc, fn, e->safec_take.lval, used, clobbered, param_count);
+            break;
+        case EXPR_SAFEC_INTRINSIC:
+            check_post_param_mut_expr(sc, fn, e->safec_intr.arg0, used, clobbered, param_count);
+            check_post_param_mut_expr(sc, fn, e->safec_intr.arg1, used, clobbered, param_count);
+            check_post_param_mut_expr(sc, fn, e->safec_intr.arg2, used, clobbered, param_count);
+            break;
+        default:
+            break;
+    }
+}
+
+static void check_post_param_mut_init(ScContext *sc, const ZeusFunc *fn, const ZeusInit *init,
+                                      const uint8_t *used, uint8_t *clobbered,
+                                      uint32_t param_count) {
+    if (init == NULL) { return; }
+    if (init->kind == INIT_EXPR) {
+        check_post_param_mut_expr(sc, fn, init->expr, used, clobbered, param_count);
+    } else if (init->kind == INIT_LIST) {
+        for (const ZeusInitItem *it = init->items; it != NULL; it = it->next) {
+            check_post_param_mut_init(sc, fn, it->value, used, clobbered, param_count);
+        }
+    }
+}
+
 static void analyze_func_bounds(ScContext *sc, const ScCfg *cfg) {
     if (cfg == NULL || cfg->block_count == 0u) { return; }
     const ZeusFunc *fn = cfg->func;
@@ -3835,6 +4028,45 @@ static void analyze_func_bounds(ScContext *sc, const ScCfg *cfg) {
         if (fn->type != NULL && fn->type->ret != NULL && zeus_type_is_integer(fn->type->ret)) {
             env.ret_dv = dbm_find_or_add(&env, DBMV_RET, UINT32_MAX, NULL,
                                          fn->type->ret, fn->type->ret->is_unsigned);
+        }
+        if (fn->param_count > 0u) {
+            uint8_t *post_used = ZEUS_ARENA_NEW_ARRAY(sc->arena, uint8_t, fn->param_count);
+            uint8_t *post_clob = ZEUS_ARENA_NEW_ARRAY(sc->arena, uint8_t, fn->param_count);
+            for (const ZeusSafeCExprItem *it = fn->safec->post_conds; it != NULL; it = it->next) {
+                if (it->expr != NULL) {
+                    collect_post_param_refs(it->expr, post_used, fn->param_count);
+                }
+            }
+            bool any_post_param = false;
+            for (uint32_t pi = 0u; pi < fn->param_count; pi++) {
+                if (post_used[pi] != 0u) { any_post_param = true; break; }
+            }
+            if (any_post_param) {
+                for (uint32_t bi = 0u; bi < cfg->block_count; bi++) {
+                    const ScBlock *blk = &cfg->blocks[bi];
+                    for (uint32_t oi = 0u; oi < blk->op_count; oi++) {
+                        const ScOp *op = &blk->ops[oi];
+                        bool su = sc->in_unsafe;
+                        uint32_t suid = sc->active_unsafe_id;
+                        sc->in_unsafe = op->in_unsafe || fn->safec->is_unsafe;
+                        sc->active_unsafe_id = (op->unsafe_id != UINT32_MAX)
+                                                   ? op->unsafe_id
+                                                   : fn->safec->unsafe_region_id;
+                        if (op->expr != NULL) {
+                            check_post_param_mut_expr(sc, fn, op->expr, post_used, post_clob,
+                                                      fn->param_count);
+                        }
+                        if (op->init != NULL) {
+                            check_post_param_mut_init(sc, fn, op->init, post_used, post_clob,
+                                                      fn->param_count);
+                        }
+                        sc->in_unsafe = su;
+                        sc->active_unsafe_id = suid;
+                    }
+                }
+                env.post_param_clobbered = post_clob;
+                env.post_param_count = fn->param_count;
+            }
         }
     }
 
@@ -4057,7 +4289,7 @@ static void analyze_func_bounds(ScContext *sc, const ScCfg *cfg) {
                             dbm_copy(&work_m, &pre_ret_m, nv);
                             if (!dbm_verify_return_post_rec(&work_m, &env_nod, op->expr,
                                                             it->expr, fn, 0u)) {
-                                (void)sc_errorf(sc, 202u, op->loc, false,
+                                (void)sc_errorf(sc, 54u, op->loc, false,
                                                 "ensure the return value and state satisfy the _Post() contract on all paths",
                                                 "cannot prove _Post() postcondition of '%s' at return",
                                                 fn->name.ptr != NULL ? fn->name.ptr : "");
@@ -4078,7 +4310,7 @@ static void analyze_func_bounds(ScContext *sc, const ScCfg *cfg) {
                              it != NULL; it = it->next) {
                             if (it->expr != NULL &&
                                 !dbm_verify_post_expr(&cur, &env, it->expr, ret_term, fn)) {
-                                (void)sc_errorf(sc, 202u, op->loc, false,
+                                (void)sc_errorf(sc, 54u, op->loc, false,
                                                 "ensure the return value and state satisfy the _Post() contract on all paths",
                                                 "cannot prove _Post() postcondition of '%s' at return",
                                                 fn->name.ptr != NULL ? fn->name.ptr : "");
@@ -4113,7 +4345,7 @@ static void analyze_func_bounds(ScContext *sc, const ScCfg *cfg) {
                 LinTerm no_ret = {false, 0u, 0};
                 for (const ZeusSafeCExprItem *it = fn->safec->post_conds; it != NULL; it = it->next) {
                     if (it->expr != NULL && !dbm_verify_post_expr(&cur, &env, it->expr, no_ret, fn)) {
-                        (void)sc_errorf(sc, 202u, fn->loc, false,
+                        (void)sc_errorf(sc, 54u, fn->loc, false,
                                         "ensure function state satisfies _Post() before exiting",
                                         "cannot prove _Post() postcondition of '%s' at function exit",
                                         fn->name.ptr != NULL ? fn->name.ptr : "");

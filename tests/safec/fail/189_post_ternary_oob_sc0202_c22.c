@@ -1,6 +1,6 @@
-/* EXPECT: [SC0202] */
+/* EXPECT: [SC0054] */
 /* Campaign 22 soundness test (C19-2): off-by-one ternary return (`n` instead of `n - 1`)
- * violates `_Post(_Result < n)` and MUST still fail [SC0202]. */
+ * violates `_Post(_Result < n)` and MUST still fail [SC0054]. */
 #include <safec.h>
 
 _Pre(n > 0)

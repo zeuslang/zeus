@@ -228,6 +228,9 @@ typedef struct ParsedSafeCAttrs {
     ZeusSafeCExprItem *requires_locks;
     ZeusSafeCExprItem *acquires_locks;
     ZeusSafeCExprItem *releases_locks;
+    ZeusSafeCExprItem *excludes_locks;
+    ZeusSafeCExprItem *acquired_before_locks;
+    ZeusSafeCExprItem *acquired_after_locks;
     ZeusSafeCExprItem *when_vals;
 
     bool has_unknown_attr;
@@ -465,6 +468,7 @@ void safec_apply_attrs_to_decl(Parser *p, ZeusSafeCDeclMeta **slot, const Parsed
 void safec_apply_attrs_to_func(Parser *p, ZeusFunc *fn, const ParsedSafeCAttrs *sc, uint8_t origin);
 void safec_resolve_struct_forward_refs(Parser *p, ZeusType *st, bool defer_unresolved);
 void safec_resolve_func_forward_refs(Parser *p, ZeusFunc *fn, const ParamInfo *params, uint32_t param_count);
+void safec_resolve_global_lock_orders(Parser *p);
 
 /* parser_type.c internal helpers */
 ZeusType *make_prim_type(ZeusArena *arena, ZeusTypeKind kind, uint64_t size, uint32_t align, bool is_unsigned);

@@ -282,6 +282,21 @@ void safec_merge_parsed_attrs(ParsedSafeCAttrs *dst, const ParsedSafeCAttrs *src
         while (*pp != NULL) { pp = &(*pp)->next; }
         *pp = src->releases_locks;
     }
+    if (src->excludes_locks != NULL) {
+        ZeusSafeCExprItem **pp = &dst->excludes_locks;
+        while (*pp != NULL) { pp = &(*pp)->next; }
+        *pp = src->excludes_locks;
+    }
+    if (src->acquired_before_locks != NULL) {
+        ZeusSafeCExprItem **pp = &dst->acquired_before_locks;
+        while (*pp != NULL) { pp = &(*pp)->next; }
+        *pp = src->acquired_before_locks;
+    }
+    if (src->acquired_after_locks != NULL) {
+        ZeusSafeCExprItem **pp = &dst->acquired_after_locks;
+        while (*pp != NULL) { pp = &(*pp)->next; }
+        *pp = src->acquired_after_locks;
+    }
     if (src->when_vals != NULL) {
         ZeusSafeCExprItem **pp = &dst->when_vals;
         while (*pp != NULL) { pp = &(*pp)->next; }
@@ -311,6 +326,7 @@ static bool is_known_gnu_attr(const char *s) {
         "aligned", "weak", "unused", "constructor", "destructor", "annotate",
         "annotate_type", "safec_pre", "safec_post", "safec_when", "safec_lock_rank", "capability", "guarded_by",
         "pt_guarded_by", "requires_capability", "acquire_capability", "release_capability",
+        "locks_excluded", "acquired_before", "acquired_after",
         "malloc", "alloc_size", "alloc_align", "format", "callback", "pure", "const",
         "warn_unused_result", "unavailable", "packed", "no_sanitize", "no_stack_protector",
         "section", "noreturn", "nonnull", "returns_nonnull", "always_inline", "noinline",
@@ -926,6 +942,21 @@ void parse_attributes_ext_slow(Parser *p, ParsedAttrs *attrs) {
                         attrs->sc.has_any = true;
                         capture_attr_expr_list(p, &attrs->sc.releases_locks);
                     }
+                } else if (p->safec_mode && attrs != NULL && depth == 2 && attr_name_eq(at, "locks_excluded")) {
+                    if (match(p, TOK_LPAREN)) {
+                        attrs->sc.has_any = true;
+                        capture_attr_expr_list(p, &attrs->sc.excludes_locks);
+                    }
+                } else if (p->safec_mode && attrs != NULL && depth == 2 && attr_name_eq(at, "acquired_before")) {
+                    if (match(p, TOK_LPAREN)) {
+                        attrs->sc.has_any = true;
+                        capture_attr_expr_list(p, &attrs->sc.acquired_before_locks);
+                    }
+                } else if (p->safec_mode && attrs != NULL && depth == 2 && attr_name_eq(at, "acquired_after")) {
+                    if (match(p, TOK_LPAREN)) {
+                        attrs->sc.has_any = true;
+                        capture_attr_expr_list(p, &attrs->sc.acquired_after_locks);
+                    }
                 } else if (p->safec_mode && attrs != NULL && depth == 2 && attr_name_eq(at, "safec_lock_rank")) {
                     if (match(p, TOK_LPAREN)) {
                         depth++;
@@ -1358,6 +1389,16 @@ void safec_apply_attrs_to_decl(Parser *p, ZeusSafeCDeclMeta **slot,
         m->pt_guarded_by_tok_start = sc->pt_guarded_tok_start;
         m->pt_guarded_by_tok_end = sc->pt_guarded_tok_end;
     }
+    if (sc->acquired_before_locks != NULL) {
+        ZeusSafeCExprItem **pp = &m->acquired_before_locks;
+        while (*pp != NULL) { pp = &(*pp)->next; }
+        *pp = sc->acquired_before_locks;
+    }
+    if (sc->acquired_after_locks != NULL) {
+        ZeusSafeCExprItem **pp = &m->acquired_after_locks;
+        while (*pp != NULL) { pp = &(*pp)->next; }
+        *pp = sc->acquired_after_locks;
+    }
     if (sc->when_vals != NULL) {
         m->has_when = true;
         m->when_vals = sc->when_vals;
@@ -1447,6 +1488,11 @@ void safec_apply_attrs_to_func(Parser *p, ZeusFunc *fn, const ParsedSafeCAttrs *
         ZeusSafeCExprItem **pp = &m->releases_locks;
         while (*pp != NULL) { pp = &(*pp)->next; }
         *pp = sc->releases_locks;
+    }
+    if (sc->excludes_locks != NULL) {
+        ZeusSafeCExprItem **pp = &m->excludes_locks;
+        while (*pp != NULL) { pp = &(*pp)->next; }
+        *pp = sc->excludes_locks;
     }
     if (sc->has_unknown_attr && !m->has_unknown_attr) {
         m->has_unknown_attr = true;
@@ -1706,7 +1752,21 @@ void safec_resolve_func_forward_refs(Parser *p, ZeusFunc *fn, const ParamInfo *p
         safec_resolve_expr_item_list(p, fn->safec->requires_locks);
         safec_resolve_expr_item_list(p, fn->safec->acquires_locks);
         safec_resolve_expr_item_list(p, fn->safec->releases_locks);
+        safec_resolve_expr_item_list(p, fn->safec->excludes_locks);
     }
     pop_scope(p);
+}
+
+void safec_resolve_global_lock_orders(Parser *p) {
+    if (!p->safec_mode) { return; }
+    for (ZeusGlobal *g = p->global_head; g != NULL; g = g->next) {
+        if (g->safec == NULL) { continue; }
+        if (g->safec->acquired_before_locks != NULL) {
+            safec_resolve_expr_item_list(p, g->safec->acquired_before_locks);
+        }
+        if (g->safec->acquired_after_locks != NULL) {
+            safec_resolve_expr_item_list(p, g->safec->acquired_after_locks);
+        }
+    }
 }
 

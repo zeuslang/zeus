@@ -512,7 +512,8 @@ static bool func_has_safec_contract(const ZeusFunc *fn) {
         if (fm->bounds_proven || fm->is_malloc_attr || fm->has_dealloc ||
             fm->has_alloc_size || fm->has_format || fm->has_callback ||
             fm->pre_conds != NULL || fm->requires_locks != NULL ||
-            fm->acquires_locks != NULL || fm->releases_locks != NULL) {
+            fm->acquires_locks != NULL || fm->releases_locks != NULL ||
+            fm->excludes_locks != NULL) {
             return true;
         }
     }
@@ -4850,7 +4851,7 @@ void sc_subset_check(ScContext *sc) {
             }
             if (fn->safec->redecl_lock_mismatch) {
                 (void)sc_errorf(sc, 135u, fn->safec->redecl_mismatch_loc, false,
-                                "put _Requires_lock/_Acquires_lock/_Releases_lock on the first declaration",
+                                "put _Requires_lock/_Acquires_lock/_Releases_lock/_Excludes on the first declaration",
                                 "redeclaration of '%s' adds or alters lock annotations",
                                 fn->name.ptr != NULL ? fn->name.ptr : "");
             }
@@ -4861,7 +4862,7 @@ void sc_subset_check(ScContext *sc) {
                                 fn->name.ptr != NULL ? fn->name.ptr : "");
             }
             if (fn->safec->redecl_post_mismatch) {
-                (void)sc_errorf(sc, 202u, fn->safec->redecl_mismatch_loc, false,
+                (void)sc_errorf(sc, 54u, fn->safec->redecl_mismatch_loc, false,
                                 "put _Post() on the first declaration",
                                 "redeclaration of '%s' adds or alters _Post() postcondition",
                                 fn->name.ptr != NULL ? fn->name.ptr : "");

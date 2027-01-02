@@ -236,13 +236,19 @@ static ZeusStmt *parse_local_decl(Parser *p, bool consume_semi) {
         uint8_t dorigin = cur_token_origin(p, peek(p));
         ZeusStr name = {NULL, 0u, 0u};
         ZeusType *vty = parse_declarator(p, ds.type, &name, NULL, NULL, false);
-        ZeusStr asm_name = parse_optional_asm_label(p);
         ParsedAttrs lattrs;
         init_parsed_attrs(p, &lattrs);
         lattrs.is_transparent_union = ds.is_transparent_union;
         if (p->safec_mode && ds.sc.has_any) {
             lattrs.sc = ds.sc;
         }
+        for (;;) {
+            bool got = parse_safec_bounds_quals(p, p->safec_mode ? &lattrs.sc : NULL);
+            size_t before = p->pos;
+            parse_attributes_ext(p, &lattrs);
+            if (!got && p->pos == before) { break; }
+        }
+        ZeusStr asm_name = parse_optional_asm_label(p);
         for (;;) {
             bool got = parse_safec_bounds_quals(p, p->safec_mode ? &lattrs.sc : NULL);
             size_t before = p->pos;
@@ -388,6 +394,18 @@ static ZeusStmt *parse_local_decl(Parser *p, bool consume_semi) {
                         if (g->safec->guarded_by_tok_start < (uint32_t)p->count &&
                             p->tokens[g->safec->guarded_by_tok_start].kind == TOK_IDENT) {
                             g->safec->guarded_by_name = p->tokens[g->safec->guarded_by_tok_start].text;
+                        }
+                    }
+                    if (g->safec != NULL) {
+                        for (ZeusSafeCExprItem *it = g->safec->acquired_before_locks; it != NULL; it = it->next) {
+                            if (it->expr == NULL && it->tok_start < it->tok_end) {
+                                it->expr = safec_resolve_expr_range(p, it->tok_start, it->tok_end);
+                            }
+                        }
+                        for (ZeusSafeCExprItem *it = g->safec->acquired_after_locks; it != NULL; it = it->next) {
+                            if (it->expr == NULL && it->tok_start < it->tok_end) {
+                                it->expr = safec_resolve_expr_range(p, it->tok_start, it->tok_end);
+                            }
                         }
                     }
                     safec_apply_attrs_to_decl(p, &var->safec, &lattrs.sc, dloc, dorigin);
@@ -1951,6 +1969,7 @@ void parser_check_func_warnings(Parser *p, const ZeusFunc *fn) {
         warn_walk_safec_expr_list(&ws, fn->safec->requires_locks);
         warn_walk_safec_expr_list(&ws, fn->safec->acquires_locks);
         warn_walk_safec_expr_list(&ws, fn->safec->releases_locks);
+        warn_walk_safec_expr_list(&ws, fn->safec->excludes_locks);
     }
     for (const ZeusVar *v = fn->locals_head; v != NULL; v = v->next_local) {
         warn_walk_safec_type(&ws, fn, v->type);

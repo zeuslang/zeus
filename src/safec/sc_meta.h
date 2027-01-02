@@ -214,6 +214,7 @@ typedef struct ZeusSafeCFuncMeta {
     ZeusSafeCExprItem *requires_locks;
     ZeusSafeCExprItem *acquires_locks;
     ZeusSafeCExprItem *releases_locks;
+    ZeusSafeCExprItem *excludes_locks;
 
     uint32_t unsafe_region_id; /* UINT32_MAX if not an __unsafe function */
 } ZeusSafeCFuncMeta;
@@ -252,6 +253,9 @@ typedef struct ZeusSafeCDeclMeta {
     uint32_t pt_guarded_by_tok_start;
     uint32_t pt_guarded_by_tok_end;
     ZeusExpr *pt_guarded_by_expr;
+
+    ZeusSafeCExprItem *acquired_before_locks;
+    ZeusSafeCExprItem *acquired_after_locks;
 
     bool has_when;
     ZeusSafeCExprItem *when_vals;

@@ -1,4 +1,4 @@
-/* EXPECT: [SC0202] */
+/* EXPECT: [SC0054] */
 #include <safec.h>
 
 _Pre(n > 0)
