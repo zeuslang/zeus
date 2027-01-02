@@ -584,6 +584,66 @@ static int test_handles_and_sandbox(void) {
     return 0;
 }
 
+static int test_audit_regressions(void) {
+    /* 8. Interpreter IR_UMULH/IR_SMULH constant use, SIMD v2i64/v16i8, C23 u8'A', nested union init */
+    const char *src =
+        "#include <stdint.h>\n"
+        "uint64_t div10(uint64_t x) { return x / 10ULL; }\n"
+        "uint64_t mulhi_const(uint64_t x) { return (uint64_t)(((__uint128_t)x * 100ULL) >> 64); }\n"
+        "typedef long long v2i64 __attribute__((vector_size(16)));\n"
+        "typedef signed char v16i8 __attribute__((vector_size(16)));\n"
+        "long long vec_mul64(long long a, long long b) {\n"
+        "    v2i64 va = { a, a + 1 };\n"
+        "    v2i64 vb = { b, b + 2 };\n"
+        "    v2i64 vc = va * vb;\n"
+        "    return vc[0] + vc[1];\n"
+        "}\n"
+        "int vec_mul8(int a, int b) {\n"
+        "    v16i8 va = { (signed char)a, (signed char)(a+1), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };\n"
+        "    v16i8 vb = { (signed char)b, (signed char)(b+1), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };\n"
+        "    v16i8 vc = va * vb;\n"
+        "    return (int)vc[0] + (int)vc[1];\n"
+        "}\n"
+        "struct NestedU { int pad; union { uint64_t big; uint8_t small; } u; };\n"
+        "uint64_t nested_union_clear(void) {\n"
+        "    struct NestedU x = { .pad = 1, .u.big = 0x1122334455667788ULL, .u.small = 0x5au };\n"
+        "    return x.u.big;\n"
+        "}\n"
+        "int u8_char_lit(void) { return u8'A'; }\n";
+
+    ZeusContext *ctx = zeus_new();
+    CHECK(ctx != NULL);
+    zeus_set_opt_level(ctx, ZEUS_OPT_O2);
+    CHECK(zeus_add_string(ctx, "audit_reg.c", src, strlen(src)) == ZEUS_OK);
+    CHECK(zeus_interp_finalize(ctx) == ZEUS_OK);
+
+    ZeusVal ret = zeus_val_void();
+    ZeusVal a1 = zeus_val_u64(1234567890ULL);
+    CHECK(zeus_interp_call(ctx, "div10", &a1, 1u, &ret) == ZEUS_OK);
+    CHECK(ret.u64 == 123456789ULL);
+
+    ZeusVal a2 = zeus_val_u64(UINT64_MAX);
+    CHECK(zeus_interp_call(ctx, "mulhi_const", &a2, 1u, &ret) == ZEUS_OK);
+    CHECK(ret.u64 == 99ULL);
+
+    ZeusVal vm[2] = { zeus_val_i64(7), zeus_val_i64(9) };
+    CHECK(zeus_interp_call(ctx, "vec_mul64", vm, 2u, &ret) == ZEUS_OK);
+    CHECK(ret.i64 == (7 * 9 + 8 * 11));
+
+    ZeusVal v8[2] = { zeus_val_i64(3), zeus_val_i64(5) };
+    CHECK(zeus_interp_call(ctx, "vec_mul8", v8, 2u, &ret) == ZEUS_OK);
+    CHECK(ret.i64 == (3 * 5 + 4 * 6));
+
+    CHECK(zeus_interp_call(ctx, "nested_union_clear", NULL, 0u, &ret) == ZEUS_OK);
+    CHECK(ret.u64 == 0x5au);
+
+    CHECK(zeus_interp_call(ctx, "u8_char_lit", NULL, 0u, &ret) == ZEUS_OK);
+    CHECK(ret.i64 == 'A');
+
+    zeus_free(ctx);
+    return 0;
+}
+
 int main(void) {
     if (test_basic_and_host_interop() != 0) { return 1; }
     if (test_ctors_dtors_and_qsort_trampoline() != 0) { return 1; }
@@ -592,6 +652,7 @@ int main(void) {
     if (test_multithreaded_concurrent() != 0) { return 1; }
     if (test_ffi_and_edge_coverage() != 0) { return 1; }
     if (test_handles_and_sandbox() != 0) { return 1; }
-    printf("test_interp: 7/7 suites passed (host interop, ctors/dtors/qsort tramp, step limit, Safe C clean traps, 8-thread concurrent, FFI/edge coverage, handles & strict sandbox)\n");
+    if (test_audit_regressions() != 0) { return 1; }
+    printf("test_interp: 8/8 suites passed (host interop, ctors/dtors/qsort tramp, step limit, Safe C clean traps, 8-thread concurrent, FFI/edge coverage, handles & strict sandbox, audit regressions)\n");
     return 0;
 }

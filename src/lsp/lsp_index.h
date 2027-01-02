@@ -145,6 +145,7 @@ void lsp_index_free(LspWorkspaceIndex *idx);
 void lsp_index_update_tu(LspWorkspaceIndex *idx, const char *tu_path,
                          const ZeusProgram *prog, const ZeusTokenList *toks,
                          const char *const *sys_dirs, size_t sys_dir_count);
+void lsp_index_remove_tu(LspWorkspaceIndex *idx, const char *tu_path);
 
 bool lsp_index_tu_is_fresh(const LspWorkspaceIndex *idx, const char *tu_path);
 

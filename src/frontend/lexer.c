@@ -348,18 +348,33 @@ static ZeusToken lex_number(Lexer *lx, size_t start_pos, uint32_t start_line, ui
             }
         }
         unsigned char exp_ch = lex_peek(lx, 0u);
-        if ((is_hex && (exp_ch == 'p' || exp_ch == 'P')) ||
-            (!is_hex && (exp_ch == 'e' || exp_ch == 'E'))) {
+        bool has_exp = (is_hex && (exp_ch == 'p' || exp_ch == 'P')) ||
+                       (!is_hex && (exp_ch == 'e' || exp_ch == 'E'));
+        if (is_hex && !has_exp) {
+            zeus_diag_emit(lx->diags, ZEUS_DIAG_ERROR,
+                          lex_loc(lx, start_pos, start_line, start_col),
+                          "hexadecimal floating-point constant requires an exponent");
+            lx->had_error = true;
+        }
+        if (has_exp) {
             (void)lex_advance(lx);
             if (lex_peek(lx, 0u) == '+' || lex_peek(lx, 0u) == '-') {
                 (void)lex_advance(lx);
             }
+            bool any_exp_d = false;
             bool had_d = false;
             while ((lex_peek(lx, 0u) >= '0' && lex_peek(lx, 0u) <= '9') ||
                    (had_d && lex_peek(lx, 0u) == '\'' &&
                     lex_peek(lx, 1u) >= '0' && lex_peek(lx, 1u) <= '9')) {
                 had_d = (lex_peek(lx, 0u) >= '0' && lex_peek(lx, 0u) <= '9');
+                if (had_d) { any_exp_d = true; }
                 (void)lex_advance(lx);
+            }
+            if (!any_exp_d) {
+                zeus_diag_emit(lx->diags, ZEUS_DIAG_ERROR,
+                              lex_loc(lx, start_pos, start_line, start_col),
+                              "exponent has no digits");
+                lx->had_error = true;
             }
         }
 
@@ -686,10 +701,13 @@ bool zeus_lex(const char *filename, const char *src, size_t len,
         ZeusToken tok;
         memset(&tok, 0, sizeof(tok));
 
-        if (c == 'u' && lex_peek(&lx, 1u) == '8' && lex_peek(&lx, 2u) == '"') {
+        if (c == 'u' && lex_peek(&lx, 1u) == '8' &&
+            (lex_peek(&lx, 2u) == '"' || lex_peek(&lx, 2u) == '\'')) {
             (void)lex_advance(&lx);
             (void)lex_advance(&lx);
-            tok = lex_string_lit(&lx, start_pos, start_line, start_col, false);
+            tok = lex_peek(&lx, 0u) == '"'
+                      ? lex_string_lit(&lx, start_pos, start_line, start_col, false)
+                      : lex_char_lit(&lx, start_pos, start_line, start_col, 0u);
         } else if ((c == 'L' || c == 'u' || c == 'U') &&
                    (lex_peek(&lx, 1u) == '"' || lex_peek(&lx, 1u) == '\'')) {
             uint8_t pfx = (c == 'L') ? 1u : (c == 'u' ? 2u : 3u);
@@ -889,10 +907,13 @@ bool zeus_lex_pp_token(const char *raw, size_t len, ZeusSourceLoc loc,
     unsigned char c = lex_peek(&lx, 0u);
     memset(out_tok, 0, sizeof(*out_tok));
 
-    if (c == 'u' && lex_peek(&lx, 1u) == '8' && lex_peek(&lx, 2u) == '"') {
+    if (c == 'u' && lex_peek(&lx, 1u) == '8' &&
+        (lex_peek(&lx, 2u) == '"' || lex_peek(&lx, 2u) == '\'')) {
         (void)lex_advance(&lx);
         (void)lex_advance(&lx);
-        *out_tok = lex_string_lit(&lx, start_pos, loc.line, loc.col, false);
+        *out_tok = lex_peek(&lx, 0u) == '"'
+                       ? lex_string_lit(&lx, start_pos, loc.line, loc.col, false)
+                       : lex_char_lit(&lx, start_pos, loc.line, loc.col, 0u);
     } else if ((c == 'L' || c == 'u' || c == 'U') &&
                (lex_peek(&lx, 1u) == '"' || lex_peek(&lx, 1u) == '\'')) {
         uint8_t pfx = (c == 'L') ? 1u : (c == 'u' ? 2u : 3u);

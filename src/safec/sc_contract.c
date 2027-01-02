@@ -99,7 +99,8 @@ static void sh_type(SigHasher *sh, const ZeusType *ty, uint32_t depth) {
     uint64_t qbits = ((uint64_t)(ty->is_unsigned ? 1u : 0u) << 0) |
                      ((uint64_t)(ty->is_const ? 1u : 0u) << 1) |
                      ((uint64_t)(ty->is_volatile ? 1u : 0u) << 2) |
-                     ((uint64_t)(ty->is_atomic ? 1u : 0u) << 3);
+                     ((uint64_t)(ty->is_atomic ? 1u : 0u) << 3) |
+                     ((uint64_t)(ty->is_restrict ? 1u : 0u) << 4);
     sh_u64(sh, qbits);
 
     /* Safe C type metadata (ignore purely diagnostic flags such as decayed-array warnings) */
@@ -114,6 +115,8 @@ static void sh_type(SigHasher *sh, const ZeusType *ty, uint32_t depth) {
                            m->is_send || m->is_view || m->is_interface || m->is_private ||
                            m->is_capability || m->is_null_terminated ||
                            m->is_no_padding || m->is_must_init || m->is_distinct ||
+                           m->is_owned_handle || m->is_inits || m->is_inits_on_zero ||
+                           m->is_consumes_on_nonnull ||
                            m->owned_by_fn.ptr != NULL ||
                            m->bounds_ref_param >= 0 || m->bounds_ref_field != NULL ||
                            m->bounds_expr != NULL || m->pool_ref_param >= 0 ||
@@ -138,8 +141,16 @@ static void sh_type(SigHasher *sh, const ZeusType *ty, uint32_t depth) {
                          ((uint64_t)(m->is_must_init ? 1u : 0u) << 10) |
                          ((uint64_t)m->param_flow << 11) |
                          ((uint64_t)(m->is_distinct ? 1u : 0u) << 14) |
-                         ((uint64_t)(m->is_lifetime_bound ? 1u : 0u) << 15);
+                         ((uint64_t)(m->is_lifetime_bound ? 1u : 0u) << 15) |
+                         ((uint64_t)(m->is_owned_handle ? 1u : 0u) << 16) |
+                         ((uint64_t)(m->is_inits ? 1u : 0u) << 17) |
+                         ((uint64_t)(m->is_inits_on_zero ? 1u : 0u) << 18) |
+                         ((uint64_t)(m->is_consumes_on_nonnull ? 1u : 0u) << 19);
         sh_u64(sh, mbits);
+        if (m->is_owned_handle) {
+            sh_str(sh, "hsent");
+            sh_u64(sh, (uint64_t)m->owned_sentinel);
+        }
         if (m->is_distinct && m->distinct_name.ptr != NULL) {
             sh_str(sh, "dist");
             sh_str(sh, m->distinct_name.ptr);
@@ -236,6 +247,21 @@ static void sh_type(SigHasher *sh, const ZeusType *ty, uint32_t depth) {
                     sh_str(sh, "when");
                     for (const ZeusSafeCExprItem *it = f->safec->when_vals; it != NULL; it = it->next) {
                         if (it->has_const_val) { sh_u64(sh, (uint64_t)it->const_val); }
+                    }
+                }
+                if (f->safec != NULL) {
+                    if (f->safec->is_must_init) { sh_str(sh, "mi"); }
+                    if (f->safec->has_guarded_by) {
+                        sh_str(sh, "fgb");
+                        sh_str(sh, f->safec->guarded_by_name.ptr);
+                    }
+                    if (f->safec->has_pt_guarded_by) {
+                        sh_str(sh, "fpgb");
+                        sh_str(sh, f->safec->pt_guarded_by_name.ptr);
+                    }
+                    if (f->safec->has_lock_rank) {
+                        sh_str(sh, "flr");
+                        sh_u64(sh, (uint64_t)f->safec->lock_rank);
                     }
                 }
             }
@@ -376,9 +402,32 @@ static uint64_t hash_global_contract(const ZeusGlobal *g, bool no_strict_aliasin
     sh_str(&sh, g->name.ptr);
     sh_type(&sh, g->type, 0u);
     sh_u64(&sh, g->is_tls ? 1u : 0u);
-    if (g->safec != NULL && g->safec->has_guarded_by) {
-        sh_str(&sh, "gb");
-        sh_str(&sh, g->safec->guarded_by_name.ptr);
+    if (g->safec != NULL) {
+        if (g->safec->has_guarded_by) {
+            sh_str(&sh, "gb");
+            sh_str(&sh, g->safec->guarded_by_name.ptr);
+        }
+        if (g->safec->has_pt_guarded_by) {
+            sh_str(&sh, "pgb");
+            sh_str(&sh, g->safec->pt_guarded_by_name.ptr);
+        }
+        if (g->safec->has_lock_rank) {
+            sh_str(&sh, "lr");
+            sh_u64(&sh, (uint64_t)g->safec->lock_rank);
+        }
+        if (g->safec->is_unsafe) {
+            sh_str(&sh, "gu");
+        }
+        for (const ZeusSafeCExprItem *it = g->safec->acquired_before_locks; it != NULL; it = it->next) {
+            sh_str(&sh, "ab");
+            if (it->expr != NULL) { sh_expr(&sh, it->expr, 0u); }
+            else if (it->name.ptr != NULL) { sh_str(&sh, it->name.ptr); }
+        }
+        for (const ZeusSafeCExprItem *it = g->safec->acquired_after_locks; it != NULL; it = it->next) {
+            sh_str(&sh, "aa");
+            if (it->expr != NULL) { sh_expr(&sh, it->expr, 0u); }
+            else if (it->name.ptr != NULL) { sh_str(&sh, it->name.ptr); }
+        }
     }
     return sh.h;
 }

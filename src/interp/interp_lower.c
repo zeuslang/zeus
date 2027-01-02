@@ -672,6 +672,7 @@ static bool lower_one_func(ZeusInterpModule *im, const ZeusIrFunc *ir_fn, ZeusIn
                 case IR_VSELECT:
                 case IR_CAS:
                 case IR_ATOMIC_CAS16:
+                case IR_CPUID:
                     rec_ir_use(ins->a, ninst, b, pos, def_bb, use_cnt, last_use_pos, used_outside);
                     rec_ir_use(ins->b, ninst, b, pos, def_bb, use_cnt, last_use_pos, used_outside);
                     rec_ir_use(ins->c, ninst, b, pos, def_bb, use_cnt, last_use_pos, used_outside);
@@ -739,7 +740,8 @@ static bool lower_one_func(ZeusInterpModule *im, const ZeusIrFunc *ir_fn, ZeusIn
                 case IR_ATOMIC_STORE16:
                 case IR_VSTORE:
                 case IR_SDIV: case IR_UDIV:
-                case IR_SREM: case IR_UREM: case IR_OR: case IR_ROTR: case IR_CRC32:
+                case IR_SREM: case IR_UREM: case IR_UMULH: case IR_SMULH:
+                case IR_OR: case IR_ROTR: case IR_CRC32:
                 case IR_FADD: case IR_FSUB: case IR_FMUL: case IR_FDIV:
                 case IR_ICMP: case IR_FCMP:
                 case IR_ATOMIC_RMW:
@@ -1395,9 +1397,16 @@ static bool lower_one_func(ZeusInterpModule *im, const ZeusIrFunc *ir_fn, ZeusIn
                     break;
                 }
                 case IR_FENCE:
-                case IR_CPUID:
                     ok = fb_emit(&fb, BC_FENCE, IR_VOID, ins->cmp, 0u, 0u, 0u, 0u, NULL);
                     break;
+                case IR_CPUID: {
+                    uint32_t ci = 0u;
+                    ok = fb_add_const_u64(&fb, 0u, &ci) &&
+                         fb_emit(&fb, BC_CONST_U64, IR_I64, 0u, 0u, scratch_reg, ci, 0u, NULL) &&
+                         fb_emit(&fb, BC_VSPLAT, IR_V2I64, 0u, 0u, scratch_reg, scratch_reg, 0u, NULL) &&
+                         fb_emit(&fb, BC_VSTORE, IR_VOID, 0u, 0u, scratch_reg, RM(ins->a), ci, NULL);
+                    break;
+                }
                 case IR_GS_LOAD: {
                     uint32_t ci = 0u;
                     ok = fb_add_const_u64(&fb, 0u, &ci) &&

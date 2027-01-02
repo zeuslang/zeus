@@ -2600,8 +2600,17 @@ static FieldSlice expr_root_slice(const OwnState *s, const ZeusExpr *e, OwnMask 
         if (!own_mask_is_singleton(&br, &rid)) { return whole; }
         bool sub = (e->type->kind == TY_STRUCT || e->type->kind == TY_ARRAY);
         if (!bs.exact) {
-            FieldSlice res = {true, sub, e->member.total_offset, e->type->size};
-            return res;
+            const ZeusExpr *bu = e->member.base;
+            while (bu != NULL && bu->kind == EXPR_CAST && bu->cast.is_implicit) {
+                bu = bu->cast.operand;
+            }
+            bool base_is_direct_root = (bu != NULL && bu->kind == EXPR_VAR && bu->var != NULL &&
+                                        bu->var->static_global == NULL && bu->var->id == rid);
+            if (base_is_direct_root) {
+                FieldSlice res = {true, sub, e->member.total_offset, e->type->size};
+                return res;
+            }
+            return whole;
         }
         if (bs.is_substruct) {
             uint64_t noff = 0u;
@@ -2664,6 +2673,7 @@ static void check_no_owned_struct_copy(OwnCtx *oc, const OwnState *s, const Zeus
     OwnFieldBits omask = type_owned_mask(oc->sc->arena, ty, 0u, false, NULL, &overflow);
     const ZeusExpr *unw = src_expr;
     while (unw->kind == EXPR_CAST && unw->cast.is_implicit) { unw = unw->cast.operand; }
+    if (unw->kind == EXPR_COMPOUND_LIT) { return; }
     if (!overflow && fbits_any(&omask)) {
         LvalPath lp;
         if (unw->kind == EXPR_VAR && unw->var != NULL && unw->var->static_global == NULL &&
@@ -2688,6 +2698,10 @@ static void check_no_owned_struct_copy(OwnCtx *oc, const OwnState *s, const Zeus
                     "cannot copy struct '%s' containing live _Owned fields by value (%s)",
                     (st != NULL && st->tag.ptr != NULL) ? st->tag.ptr : "<anon>", ctx_desc);
 }
+
+static bool eval_own_stmt_expr_stmt(OwnCtx *oc, OwnState *s, const ZeusStmt *st,
+                                    const ZeusVar **outer_locals, uint32_t *outer_cnt,
+                                    uint32_t outer_cap, uint32_t depth);
 
 static ExprVal eval_own_expr(OwnCtx *oc, OwnState *s, const ZeusExpr *e, bool consuming_owner);
 
@@ -4041,6 +4055,81 @@ static ExprVal eval_own_expr(OwnCtx *oc, OwnState *s, const ZeusExpr *e, bool co
                                    "cannot store struct _View through a pointer dereference",
                                    "struct _View may only live in local variables and by-value parameters");
                 }
+                if (!dst_owned && lhs->type != NULL &&
+                    (lhs->type->kind == TY_STRUCT || lhs->type->kind == TY_UNION) &&
+                    sc_type_contains_owned(lhs->type, 0u)) {
+                    OwnMask rmask;
+                    FieldSlice sub_sl = expr_root_slice(s, lhs->unary.operand, &rmask, 0u);
+                    uint32_t single_rid = 0u;
+                    bool is_single = own_mask_is_singleton(&rmask, &single_rid);
+                    bool rhs_empty_agg = rv.is_fresh_zeroed ||
+                                         (rv.is_compound_lit && !rv.has_live_owned);
+                    if (!rhs_empty_agg && e->assign.rhs != NULL) {
+                        const ZeusExpr *ru = e->assign.rhs;
+                        while (ru->kind == EXPR_CAST && ru->cast.is_implicit) { ru = ru->cast.operand; }
+                        if (ru->kind == EXPR_VAR && ru->var != NULL &&
+                            ru->var->static_global == NULL && ru->var->id < s->var_count) {
+                            const OwnNode *sn = &s->nodes[ru->var->id];
+                            if (!sn->has_untracked_owned &&
+                                !fbits_has_live(&sn->owned_bits, &sn->empty_bits)) {
+                                rhs_empty_agg = true;
+                            }
+                        }
+                    }
+                    const ZeusType *dst_st = unwrap_struct_target(lhs->type);
+                    bool any_live = false;
+                    for (uint32_t rid = 0u; rid < oc->cfg->var_count; rid++) {
+                        if (!own_mask_test(&rmask, rid)) { continue; }
+                        OwnNode *rn = &s->nodes[rid];
+                        const ZeusVar *rv_var = oc->cfg->vars[rid];
+                        const ZeusType *root_ty = (rv_var != NULL) ? rv_var->type : NULL;
+                        const ZeusType *ragg_ty = root_ty;
+                        if (ragg_ty != NULL && ragg_ty->kind == TY_PTR && ragg_ty->base != NULL) {
+                            ragg_ty = ragg_ty->base;
+                        }
+                        bool use_sub = false;
+                        OwnFieldBits submask;
+                        fbits_clear(&submask);
+                        uint64_t sub_end = 0u;
+                        if (sub_sl.exact && ragg_ty != NULL && sub_sl.size > 0u &&
+                            zeus_add_u64(sub_sl.off, sub_sl.size, &sub_end)) {
+                            submask = type_owned_submask(oc->sc->arena, ragg_ty, sub_sl.off, sub_end);
+                            if (fbits_any(&submask)) {
+                                use_sub = true;
+                            }
+                        }
+                        const ZeusType *root_st = unwrap_struct_target(root_ty);
+                        bool whole_root = (!sub_sl.exact && dst_st != NULL && root_st != NULL &&
+                                           dst_st == root_st);
+                        if (rn->has_untracked_owned) {
+                            any_live = true;
+                        } else if (use_sub) {
+                            if (fbits_has_live(&submask, &rn->empty_bits)) { any_live = true; }
+                        } else if (fbits_has_live(&rn->owned_bits, &rn->empty_bits)) {
+                            any_live = true;
+                        }
+                        if (rhs_empty_agg && is_single) {
+                            if (use_sub) {
+                                fbits_or_inplace(oc->sc->arena, &rn->empty_bits, &submask);
+                            } else if (whole_root) {
+                                rn->empty_bits = rn->owned_bits;
+                            }
+                        } else if (!rhs_empty_agg) {
+                            if (use_sub) {
+                                fbits_andnot_inplace(oc->sc->arena, &rn->empty_bits, &submask);
+                            } else {
+                                fbits_clear(&rn->empty_bits);
+                            }
+                        }
+                    }
+                    if ((!own_mask_any(&rmask) || any_live) && oc->emit_diags) {
+                        (void)sc_error(oc->sc, 4u, e->loc, false,
+                                       "overwriting struct containing live _Owned fields through a pointer leaks its _Owned fields",
+                                       "empty every _Owned field with free(_Take(...)) before overwriting the struct");
+                    }
+                    kill_borrows_of_mask(s, oc->cfg->var_count, &rmask, false, false, e->loc,
+                                         "struct containing _Owned fields overwritten here");
+                }
                 if (dst_owned) {
                     /* Case A: subscript into local array / struct array of _Owned (`arr[i] = rhs`)
                      * Exclude bare dereference of an owner out-parameter (`*out = rhs`), which
@@ -4628,7 +4717,7 @@ static ExprVal eval_own_expr(OwnCtx *oc, OwnState *s, const ZeusExpr *e, bool co
                 /* Before freeing a struct pointer, verify its _Owned fields are empty! */
                 const ZeusExpr *ae_unw = ae;
                 while (ae_unw != NULL) {
-                    if (ae_unw->kind == EXPR_CAST && ae_unw->cast.is_implicit) {
+                    if (ae_unw->kind == EXPR_CAST) {
                         ae_unw = ae_unw->cast.operand;
                     } else if (ae_unw->kind == EXPR_SAFEC_TAKE) {
                         ae_unw = ae_unw->safec_take.lval;
@@ -5108,9 +5197,282 @@ static ExprVal eval_own_expr(OwnCtx *oc, OwnState *s, const ZeusExpr *e, bool co
             return res;
         }
 
+        case EXPR_STMT_EXPR: {
+            const ZeusStmt *blk = e->stmt_expr.block;
+            const ZeusVar *local_vars[64];
+            uint32_t local_cnt = 0u;
+            bool blk_term = false;
+            if (blk != NULL && blk->kind == STMT_BLOCK) {
+                for (const ZeusStmt *st = blk->block.first; st != NULL; st = st->next) {
+                    if (eval_own_stmt_expr_stmt(oc, s, st, local_vars, &local_cnt, 64u, 0u)) {
+                        blk_term = true;
+                        break;
+                    }
+                }
+            }
+            if (!blk_term && e->stmt_expr.result != NULL) {
+                res = eval_own_expr(oc, s, e->stmt_expr.result, consuming_owner);
+            }
+            bool res_can_escape_ptr = (e->type != NULL &&
+                                       (e->type->kind == TY_PTR ||
+                                        sc_type_contains_pointer(e->type, 0u)));
+            for (uint32_t li = 0u; li < local_cnt; li++) {
+                const ZeusVar *lv = local_vars[li];
+                if (lv == NULL || lv->id >= s->var_count) { continue; }
+                if (!blk_term) {
+                    check_var_leak(oc, s, lv, e->loc, "scope exit");
+                    bool escapes_local = res_can_escape_ptr &&
+                                         ((res.kind == OWN_BORROW &&
+                                           own_mask_test(&res.root_mask, lv->id)) ||
+                                          own_mask_test(&res.addr_target_mask, lv->id));
+                    if (escapes_local) {
+                        res.kind = OWN_DEAD;
+                        if (oc->emit_diags) {
+                            (void)sc_error(oc->sc, 11u, e->loc, false,
+                                           "statement expression returns pointer to local variable that goes out of scope",
+                                           "allocate on the heap or declare the variable outside the statement expression");
+                        }
+                    }
+                }
+                kill_borrows_of_root(s, oc->cfg->var_count, lv->id, true, true, e->loc,
+                                     "statement-expression local went out of scope here");
+                s->nodes[lv->id].kind = OWN_NONE;
+                clear_var_views(s, lv->id);
+                dyn_empty_kill_var(s, lv->id);
+            }
+            return res;
+        }
+
         default:
             return res;
     }
+}
+
+static void eval_own_stmt_expr_var_decl(OwnCtx *oc, OwnState *s, const ZeusStmt *st,
+                                        const ZeusVar **locals, uint32_t *local_cnt,
+                                        uint32_t local_cap) {
+    if (st->var_decl.var == NULL || st->var_decl.var->static_global != NULL ||
+        st->var_decl.var->id >= s->var_count) {
+        return;
+    }
+    const ZeusVar *v = st->var_decl.var;
+    const ZeusInit *init = st->var_decl.init;
+    if (init != NULL && init->kind == INIT_EXPR) {
+        store_into_local(oc, s, v, init->expr, st->loc, true);
+    } else if (init != NULL && init->kind == INIT_LIST) {
+        init_local_from_list(oc, s, v, init, st->loc);
+    } else {
+        OwnNode *dn = &s->nodes[v->id];
+        init_node_default(dn);
+        clear_var_views(s, v->id);
+        if (v->type != NULL && sc_type_is_owned(v->type)) {
+            dn->kind = OWN_OWN;
+            dn->maker = type_owned_family(v->type);
+            dn->is_null = true;
+        } else if (v->type != NULL &&
+                   (v->type->kind == TY_STRUCT || v->type->kind == TY_ARRAY)) {
+            const ZeusType *agg = (v->type->kind == TY_STRUCT)
+                                      ? unwrap_struct_target(v->type) : v->type;
+            bool overflow = false;
+            dn->owned_bits = type_owned_mask(oc->sc->arena, agg, 0u, false, NULL, &overflow);
+            dn->has_untracked_owned = overflow;
+            dn->empty_bits = dn->owned_bits;
+        }
+    }
+    if (locals != NULL && local_cnt != NULL && *local_cnt < local_cap) {
+        locals[(*local_cnt)++] = v;
+    }
+}
+
+static bool eval_own_stmt_expr_stmt(OwnCtx *oc, OwnState *s, const ZeusStmt *st,
+                                    const ZeusVar **outer_locals, uint32_t *outer_cnt,
+                                    uint32_t outer_cap, uint32_t depth) {
+    if (st == NULL || depth > 16u) { return false; }
+    bool saved_u = oc->sc->in_unsafe;
+    uint32_t saved_uid = oc->sc->active_unsafe_id;
+    if ((st->safec_flags & SC_STMT_UNSAFE) != 0u) {
+        oc->sc->in_unsafe = true;
+        oc->sc->active_unsafe_id = st->unsafe_region_id;
+    }
+    bool terminates = false;
+    switch (st->kind) {
+        case STMT_BLOCK: {
+            const ZeusVar *blk_locals[64];
+            uint32_t blk_cnt = 0u;
+            for (const ZeusStmt *sub = st->block.first; sub != NULL; sub = sub->next) {
+                if (eval_own_stmt_expr_stmt(oc, s, sub, blk_locals, &blk_cnt, 64u, depth + 1u)) {
+                    terminates = true;
+                    break;
+                }
+            }
+            for (uint32_t li = 0u; li < blk_cnt; li++) {
+                const ZeusVar *lv = blk_locals[li];
+                if (lv == NULL || lv->id >= s->var_count) { continue; }
+                if (!terminates) {
+                    check_var_leak(oc, s, lv, st->loc, "scope exit");
+                }
+                kill_borrows_of_root(s, oc->cfg->var_count, lv->id, true, true, st->loc,
+                                     "block local went out of scope here");
+                s->nodes[lv->id].kind = OWN_NONE;
+                clear_var_views(s, lv->id);
+                dyn_empty_kill_var(s, lv->id);
+            }
+            break;
+        }
+        case STMT_VAR_DECL:
+            eval_own_stmt_expr_var_decl(oc, s, st, outer_locals, outer_cnt, outer_cap);
+            break;
+        case STMT_EXPR:
+            if (st->expr != NULL) {
+                ExprVal ev = eval_own_expr(oc, s, st->expr, false);
+                if (oc->emit_diags && ev.kind == OWN_OWN && !ev.is_null && !ev.from_take) {
+                    (void)sc_error(oc->sc, 3u, st->loc, false,
+                                   "ignoring _Owned return value leaks allocation",
+                                   "capture the return value in an _Owned variable and free it");
+                }
+            }
+            break;
+        case STMT_IF: {
+            (void)eval_own_expr(oc, s, st->if_stmt.cond, false);
+            OwnState *fs = own_acquire_scratch(oc, oc->branch_depth);
+            if (fs != NULL) {
+                oc->branch_depth++;
+                own_state_copy(fs, s, oc->cfg->var_count);
+                apply_own_branch_edge(s, st->if_stmt.cond, true, oc->cfg->var_count);
+                apply_own_branch_edge(fs, st->if_stmt.cond, false, oc->cfg->var_count);
+                bool t_term = eval_own_stmt_expr_stmt(oc, s, st->if_stmt.then_stmt,
+                                                      outer_locals, outer_cnt, outer_cap, depth + 1u);
+                bool f_term = (st->if_stmt.else_stmt != NULL)
+                                  ? eval_own_stmt_expr_stmt(oc, fs, st->if_stmt.else_stmt,
+                                                            outer_locals, outer_cnt, outer_cap, depth + 1u)
+                                  : false;
+                if (t_term && f_term) {
+                    terminates = true;
+                } else if (t_term) {
+                    own_state_copy(s, fs, oc->cfg->var_count);
+                } else if (!f_term) {
+                    (void)own_state_join(s, fs, oc->cfg->var_count);
+                }
+                oc->branch_depth--;
+            } else {
+                (void)eval_own_stmt_expr_stmt(oc, s, st->if_stmt.then_stmt,
+                                              outer_locals, outer_cnt, outer_cap, depth + 1u);
+                if (st->if_stmt.else_stmt != NULL) {
+                    (void)eval_own_stmt_expr_stmt(oc, s, st->if_stmt.else_stmt,
+                                                  outer_locals, outer_cnt, outer_cap, depth + 1u);
+                }
+            }
+            break;
+        }
+        case STMT_WHILE: {
+            (void)eval_own_expr(oc, s, st->loop.cond, false);
+            OwnState *ls = own_acquire_scratch(oc, oc->branch_depth);
+            if (ls != NULL) {
+                oc->branch_depth++;
+                own_state_copy(ls, s, oc->cfg->var_count);
+                apply_own_branch_edge(ls, st->loop.cond, true, oc->cfg->var_count);
+                (void)eval_own_stmt_expr_stmt(oc, ls, st->loop.body, NULL, NULL, 0u, depth + 1u);
+                (void)own_state_join(s, ls, oc->cfg->var_count);
+                (void)eval_own_expr(oc, s, st->loop.cond, false);
+                own_state_copy(ls, s, oc->cfg->var_count);
+                apply_own_branch_edge(ls, st->loop.cond, true, oc->cfg->var_count);
+                (void)eval_own_stmt_expr_stmt(oc, ls, st->loop.body, NULL, NULL, 0u, depth + 1u);
+                (void)own_state_join(s, ls, oc->cfg->var_count);
+                oc->branch_depth--;
+            } else {
+                (void)eval_own_stmt_expr_stmt(oc, s, st->loop.body, NULL, NULL, 0u, depth + 1u);
+            }
+            break;
+        }
+        case STMT_DO_WHILE: {
+            (void)eval_own_stmt_expr_stmt(oc, s, st->loop.body, NULL, NULL, 0u, depth + 1u);
+            (void)eval_own_expr(oc, s, st->loop.cond, false);
+            OwnState *ls = own_acquire_scratch(oc, oc->branch_depth);
+            if (ls != NULL) {
+                oc->branch_depth++;
+                own_state_copy(ls, s, oc->cfg->var_count);
+                apply_own_branch_edge(ls, st->loop.cond, true, oc->cfg->var_count);
+                (void)eval_own_stmt_expr_stmt(oc, ls, st->loop.body, NULL, NULL, 0u, depth + 1u);
+                (void)own_state_join(s, ls, oc->cfg->var_count);
+                oc->branch_depth--;
+            }
+            break;
+        }
+        case STMT_FOR: {
+            const ZeusVar *for_locals[16];
+            uint32_t for_cnt = 0u;
+            for (const ZeusStmt *is = st->for_stmt.init; is != NULL; is = is->next) {
+                (void)eval_own_stmt_expr_stmt(oc, s, is, for_locals, &for_cnt, 16u, depth + 1u);
+            }
+            if (st->for_stmt.cond != NULL) {
+                (void)eval_own_expr(oc, s, st->for_stmt.cond, false);
+            }
+            OwnState *ls = own_acquire_scratch(oc, oc->branch_depth);
+            if (ls != NULL) {
+                oc->branch_depth++;
+                for (int pass = 0; pass < 2; pass++) {
+                    own_state_copy(ls, s, oc->cfg->var_count);
+                    if (st->for_stmt.cond != NULL) {
+                        apply_own_branch_edge(ls, st->for_stmt.cond, true, oc->cfg->var_count);
+                    }
+                    (void)eval_own_stmt_expr_stmt(oc, ls, st->for_stmt.body, NULL, NULL, 0u, depth + 1u);
+                    if (st->for_stmt.post != NULL) {
+                        (void)eval_own_expr(oc, ls, st->for_stmt.post, false);
+                    }
+                    (void)own_state_join(s, ls, oc->cfg->var_count);
+                    if (st->for_stmt.cond != NULL && pass == 0) {
+                        (void)eval_own_expr(oc, s, st->for_stmt.cond, false);
+                    }
+                }
+                oc->branch_depth--;
+            } else {
+                (void)eval_own_stmt_expr_stmt(oc, s, st->for_stmt.body, NULL, NULL, 0u, depth + 1u);
+                if (st->for_stmt.post != NULL) {
+                    (void)eval_own_expr(oc, s, st->for_stmt.post, false);
+                }
+            }
+            for (uint32_t li = 0u; li < for_cnt; li++) {
+                const ZeusVar *lv = for_locals[li];
+                if (lv == NULL || lv->id >= s->var_count) { continue; }
+                check_var_leak(oc, s, lv, st->loc, "scope exit");
+                kill_borrows_of_root(s, oc->cfg->var_count, lv->id, true, true, st->loc,
+                                     "for-loop local went out of scope here");
+                s->nodes[lv->id].kind = OWN_NONE;
+                clear_var_views(s, lv->id);
+                dyn_empty_kill_var(s, lv->id);
+            }
+            break;
+        }
+        case STMT_SWITCH:
+            (void)eval_own_expr(oc, s, st->switch_stmt.cond, false);
+            (void)eval_own_stmt_expr_stmt(oc, s, st->switch_stmt.body,
+                                          outer_locals, outer_cnt, outer_cap, depth + 1u);
+            break;
+        case STMT_CASE:
+        case STMT_DEFAULT:
+            terminates = eval_own_stmt_expr_stmt(oc, s, st->case_stmt.body,
+                                                 outer_locals, outer_cnt, outer_cap, depth + 1u);
+            break;
+        case STMT_LABEL:
+            terminates = eval_own_stmt_expr_stmt(oc, s, st->label_stmt.body,
+                                                 outer_locals, outer_cnt, outer_cap, depth + 1u);
+            break;
+        case STMT_RETURN: {
+            const ZeusType *fn_rty = (oc->cfg->func != NULL && oc->cfg->func->type != NULL)
+                                         ? oc->cfg->func->type->ret : NULL;
+            bool fn_ret_owned = (fn_rty != NULL && sc_type_is_owned(fn_rty));
+            if (st->ret.value != NULL) {
+                (void)eval_own_expr(oc, s, st->ret.value, fn_ret_owned);
+            }
+            terminates = true;
+            break;
+        }
+        default:
+            break;
+    }
+    oc->sc->in_unsafe = saved_u;
+    oc->sc->active_unsafe_id = saved_uid;
+    return terminates;
 }
 
 static void handle_own_decl(OwnCtx *oc, OwnState *s, const ScOp *op) {

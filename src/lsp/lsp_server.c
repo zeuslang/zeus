@@ -2761,6 +2761,8 @@ static void lsp_handle_message(LspServer *srv, const ZeusJsonVal *msg) {
                 srv->docs[i] = srv->docs[--srv->doc_count];
                 if (closed_path != NULL) {
                     lsp_file_cache_invalidate(&srv->file_cache, closed_path);
+                    lsp_index_remove_tu(&srv->index, closed_path);
+                    lsp_index_one_file(srv, closed_path);
                     lsp_reanalyze_dependents(srv, closed_path);
                     free(closed_path);
                 }
@@ -2805,9 +2807,9 @@ static void lsp_handle_message(LspServer *srv, const ZeusJsonVal *msg) {
         if (id != NULL) { handle_completion(srv, id, params); }
         return;
     }
-    /* Unknown request with id -> return null result cleanly */
+    /* Unknown request with id -> return JSON-RPC MethodNotFound (-32601) */
     if (id != NULL) {
-        lsp_send_result(id, "null", 4u);
+        lsp_send_error(id, -32601, "Method not found");
     }
 }
 

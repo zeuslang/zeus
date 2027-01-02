@@ -1060,6 +1060,32 @@ uint32_t lower_binop_value(IrBuilder *b, ZeusBinOp op, const ZeusType *ty,
         return emit_i128_binop(b, op, ty->is_unsigned, lhs, rhs);
     }
 
+    if (ty->kind == TY_VECTOR && ty->base != NULL && ty->base->size > 0u) {
+        const ZeusType *ety = ty->base;
+        ZeusIrType e_ir = ast_type_to_ir(ety);
+        uint32_t dst_slot = emit_alloca_entry(b, ty->size, ty->align);
+        uint64_t nlanes = ty->size / ety->size;
+        for (uint64_t i = 0u; i < nlanes; i++) {
+            uint64_t off = i * ety->size;
+            uint32_t pa = emit_ptr_offset(b, lhs, off);
+            uint32_t pb = emit_ptr_offset(b, rhs, off);
+            uint32_t pd = emit_ptr_offset(b, dst_slot, off);
+            uint32_t va = emit_inst(b, IR_LOAD, e_ir, pa, ZEUS_IR_NONE, ZEUS_IR_NONE);
+            uint32_t vb = emit_inst(b, IR_LOAD, e_ir, pb, ZEUS_IR_NONE, ZEUS_IR_NONE);
+            uint32_t vr = lower_binop_value(b, op, ety, va, vb);
+            if (op >= BIN_EQ && op <= BIN_GE) {
+                ZeusIrType mask_ir = (ety->size == 1u) ? IR_I8
+                                   : (ety->size == 2u) ? IR_I16
+                                   : (ety->size == 4u) ? IR_I32 : IR_I64;
+                uint32_t z = emit_const_i(b, mask_ir, 0u);
+                uint32_t m1 = emit_const_i(b, mask_ir, UINT64_MAX);
+                vr = emit_inst(b, IR_SELECT, mask_ir, vr, m1, z);
+            }
+            (void)emit_inst(b, IR_STORE, IR_VOID, pd, vr, ZEUS_IR_NONE);
+        }
+        return dst_slot;
+    }
+
     if (is_ldouble16(ty)) {
         if (op >= BIN_EQ && op <= BIN_GE) {
             return emit_ld16_cmp(b, op, lhs, rhs);

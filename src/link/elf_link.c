@@ -1382,6 +1382,7 @@ static bool el_buf_defines_sym(const uint8_t *buf, size_t len, const char *targe
             } else if (lk_undef != NULL) {
                 uint32_t gi = el_gsym_find(lk_undef, sname);
                 if (gi != UINT32_MAX && !lk_undef->gsyms[gi].is_defined &&
+                    lk_undef->gsyms[gi].is_strong_ref &&
                     (!is_common_def || !lk_undef->gsyms[gi].is_common)) {
                     return true;
                 }

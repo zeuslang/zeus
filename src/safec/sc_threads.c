@@ -2553,6 +2553,11 @@ static void thread_transfer_expr(const ThreadCtx *tc, LockBlockState *st, const 
                                 }
                                 (void)lockset_remove(st->held, &st->held_cnt, lk);
                                 kill_guarded_borrows_for_lock(st, tc->var_count, lk, e->loc);
+                            } else if (tc->emit_diags) {
+                                (void)sc_errorf(tc->sc, 25u, e->loc, false,
+                                                "only release locks that are currently held",
+                                                "calling '%s' releases a lock that is not held",
+                                                cname);
                             }
                         }
                     }
@@ -2574,6 +2579,14 @@ static bool lock_block_join(const ThreadCtx *tc, LockBlockState *dst, const Lock
         return true;
     }
     bool changed = false;
+    if (dst->trylock_has_var &&
+        (!src->trylock_has_var ||
+         dst->trylock_var_id != src->trylock_var_id ||
+         dst->trylock_zero_is_acquired != src->trylock_zero_is_acquired ||
+         !lock_key_eq(dst->trylock_key, src->trylock_key))) {
+        dst->trylock_has_var = false;
+        changed = true;
+    }
     if (!lockset_equal(dst->held, dst->held_cnt, src->held, src->held_cnt)) {
         if (tc->emit_diags) {
             (void)sc_error(tc->sc, 25u, join_loc, false,
@@ -2737,16 +2750,19 @@ static void analyze_func_threads(ScContext *sc, const ScCfg *cfg, LockOrder *loc
                            op->expr != NULL) {
                     thread_transfer_expr(&tc, &cur, op->expr);
                     if (op->kind == SC_OP_EVAL && op->expr->kind == EXPR_ASSIGN &&
-                        !op->expr->assign.is_compound &&
                         op->expr->assign.lhs != NULL && op->expr->assign.lhs->kind == EXPR_VAR &&
                         op->expr->assign.lhs->var != NULL) {
+                        uint32_t lhs_id = resolve_var_id(fn, op->expr->assign.lhs->var);
                         LockKey tlk;
                         bool zacq = false;
-                        if (match_trylock_call(fn, op->expr->assign.rhs, &tlk, &zacq)) {
+                        if (!op->expr->assign.is_compound &&
+                            match_trylock_call(fn, op->expr->assign.rhs, &tlk, &zacq)) {
                             cur.trylock_has_var = true;
-                            cur.trylock_var_id = resolve_var_id(fn, op->expr->assign.lhs->var);
+                            cur.trylock_var_id = lhs_id;
                             cur.trylock_key = tlk;
                             cur.trylock_zero_is_acquired = zacq;
+                        } else if (cur.trylock_has_var && cur.trylock_var_id == lhs_id) {
+                            cur.trylock_has_var = false;
                         }
                     }
                 }
@@ -2829,16 +2845,19 @@ static void analyze_func_threads(ScContext *sc, const ScCfg *cfg, LockOrder *loc
                         op->kind == SC_OP_SWITCH) && op->expr != NULL) {
                 thread_transfer_expr(&tc, &cur, op->expr);
                 if (op->kind == SC_OP_EVAL && op->expr->kind == EXPR_ASSIGN &&
-                    !op->expr->assign.is_compound &&
                     op->expr->assign.lhs != NULL && op->expr->assign.lhs->kind == EXPR_VAR &&
                     op->expr->assign.lhs->var != NULL) {
+                    uint32_t lhs_id = resolve_var_id(fn, op->expr->assign.lhs->var);
                     LockKey tlk;
                     bool zacq = false;
-                    if (match_trylock_call(fn, op->expr->assign.rhs, &tlk, &zacq)) {
+                    if (!op->expr->assign.is_compound &&
+                        match_trylock_call(fn, op->expr->assign.rhs, &tlk, &zacq)) {
                         cur.trylock_has_var = true;
-                        cur.trylock_var_id = resolve_var_id(fn, op->expr->assign.lhs->var);
+                        cur.trylock_var_id = lhs_id;
                         cur.trylock_key = tlk;
                         cur.trylock_zero_is_acquired = zacq;
+                    } else if (cur.trylock_has_var && cur.trylock_var_id == lhs_id) {
+                        cur.trylock_has_var = false;
                     }
                 }
             }

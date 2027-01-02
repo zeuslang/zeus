@@ -1655,8 +1655,8 @@ static bool is_assoc_int_op(ZeusIrOp op, ZeusIrType ty) {
 }
 
 bool zeus_opt_pass_tail_rec(ZeusIrFunc *fn, ZeusArena *ar) {
-    if (fn->block_count == 0u || fn->is_variadic || fn->param_count == 0u ||
-        fn->param_count > 8u || fn->ret_abi.kind != ABI_SCALAR) {
+    if (fn->block_count == 0u || fn->is_variadic || fn->has_indirect_br || fn->is_weak ||
+        fn->param_count == 0u || fn->param_count > 8u || fn->ret_abi.kind != ABI_SCALAR) {
         return false;
     }
     for (uint32_t i = 0u; i < fn->param_count; i++) {
@@ -1695,7 +1695,7 @@ bool zeus_opt_pass_tail_rec(ZeusIrFunc *fn, ZeusArena *ar) {
     for (uint32_t b = 0u; b < fn->block_count; b++) {
         for (uint32_t c = fn->blocks[b].first_inst; c != ZEUS_IR_NONE; c = fn->insts[c].next_inst) {
             const ZeusIrInst *ins = &fn->insts[c];
-            if (ins->op == IR_ALLOCA || ins->op == IR_VA_START ||
+            if (ins->op == IR_ALLOCA || ins->op == IR_DYN_ALLOCA || ins->op == IR_VA_START ||
                 ins->op == IR_VA_ARG || ins->op == IR_FRAME_ADDR || ins->op == IR_SRET_PTR) {
                 return false;
             }

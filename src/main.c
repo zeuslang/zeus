@@ -134,7 +134,14 @@ static char *cli_make_tmp_obj_path(const char *final_out, size_t idx) {
     char buf[1024];
     int n;
     if (cli_is_dev_null(final_out)) {
+#if defined(_WIN32)
+        const char *tdir = getenv("TEMP");
+        if (tdir == NULL || tdir[0] == '\0') { tdir = getenv("TMP"); }
+        if (tdir == NULL || tdir[0] == '\0') { tdir = "."; }
+        n = snprintf(buf, sizeof(buf), "%s\\zeus_null_tmp_%lu_%zu.o", tdir, CLI_GETPID(), idx);
+#else
         n = snprintf(buf, sizeof(buf), "/tmp/zeus_null_tmp_%lu_%zu.o", CLI_GETPID(), idx);
+#endif
     } else {
         n = snprintf(buf, sizeof(buf), "%s.zeus_tmp_%zu.o", final_out, idx);
     }
@@ -584,7 +591,7 @@ static int run_dlltool_subcommand_at(int argc, char **argv, int start_idx) {
     for (int i = start_idx; i < argc; i++) {
         const char *a = argv[i];
         if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
-            fputs("Usage: zeus dlltool -d <input.def> -l <output.lib> [-D <name.dll>] [-m i386:x86-64|arm64]\n", stdout);
+            fputs("Usage: zeus --dlltool -d <input.def> -l <output.lib> [-D <name.dll>] [-m i386:x86-64|arm64]\n", stdout);
             return 0;
         }
         if ((strcmp(a, "-d") == 0 || strcmp(a, "--input-def") == 0) && i + 1 < argc) {
@@ -612,7 +619,7 @@ static int run_dlltool_subcommand_at(int argc, char **argv, int start_idx) {
         }
     }
     if (def_path == NULL || lib_path == NULL) {
-        fprintf(stderr, "zeus: error: usage: zeus dlltool -d <input.def> -l <output.lib> [-D <name.dll>] [-m i386:x86-64|arm64]\n");
+        fprintf(stderr, "zeus: error: usage: zeus --dlltool -d <input.def> -l <output.lib> [-D <name.dll>] [-m i386:x86-64|arm64]\n");
         return 1;
     }
     ZeusArena arena;
@@ -640,9 +647,9 @@ static void print_cmake_toolchain(FILE *out, const char *argv0,
     fputs("set(CMAKE_C_COMPILER \"${ZEUS_EXECUTABLE}\")\n", out);
     fputs("set(CMAKE_AR \"${ZEUS_EXECUTABLE}\")\n", out);
     fputs("set(CMAKE_RANLIB \"${ZEUS_EXECUTABLE}\")\n", out);
-    fputs("set(CMAKE_C_ARCHIVE_CREATE \"<CMAKE_AR> ar rcs <TARGET> <OBJECTS>\")\n", out);
-    fputs("set(CMAKE_C_ARCHIVE_APPEND \"<CMAKE_AR> ar rcs <TARGET> <OBJECTS>\")\n", out);
-    fputs("set(CMAKE_C_ARCHIVE_FINISH \"<CMAKE_RANLIB> ranlib <TARGET>\")\n", out);
+    fputs("set(CMAKE_C_ARCHIVE_CREATE \"<CMAKE_AR> --ar rcs <TARGET> <OBJECTS>\")\n", out);
+    fputs("set(CMAKE_C_ARCHIVE_APPEND \"<CMAKE_AR> --ar rcs <TARGET> <OBJECTS>\")\n", out);
+    fputs("set(CMAKE_C_ARCHIVE_FINISH \"<CMAKE_RANLIB> --ranlib <TARGET>\")\n", out);
     if (has_target) {
         if (tk == ZEUS_TARGET_HOST) { tk = zeus_target_host_kind(); }
         const char *sys_name = "Linux";
@@ -2780,6 +2787,10 @@ int main(int argc, char **argv) {
             }
             if (zeus_set_target_name(ctx, tname) != ZEUS_OK) { goto fail_cli; }
             explicit_target = true;
+            if (is_musl_target) { link_flags &= ~(uint32_t)ZEUS_LINK_STATIC; }
+            is_musl_target = false;
+            is_gnu_target = false;
+            has_glibc_ver = false;
             if (has_suffix(tname, "-musl")) {
                 is_musl_target = true;
                 link_flags |= ZEUS_LINK_STATIC;
@@ -4201,12 +4212,17 @@ int main(int argc, char **argv) {
 #else
         const char *sys_cc = (zeus_get_target(ctx) == ZEUS_TARGET_X86_64_DARWIN)
                                  ? "cc -arch x86_64"
-                                 : "cc";
+                                 : (zeus_get_target(ctx) == ZEUS_TARGET_ARM64_DARWIN
+                                        ? "cc -arch arm64"
+                                        : "cc");
 #endif
         bool link_ok = zeus_buf_push_str(&cmd, sys_cc);
 
         if (link_ok && (link_flags & ZEUS_LINK_SHARED) != 0u) {
             link_ok = zeus_buf_push_str(&cmd, " -shared");
+        }
+        if (link_ok && (link_flags & ZEUS_LINK_STATIC) != 0u) {
+            link_ok = zeus_buf_push_str(&cmd, " -static");
         }
         if (link_ok && (link_flags & ZEUS_LINK_EXPORT_DYNAMIC) != 0u) {
             link_ok = zeus_buf_push_str(&cmd, is_win_link ? " -Wl,--export-all-symbols" : " -rdynamic");
@@ -4228,7 +4244,9 @@ int main(int argc, char **argv) {
                 sys_comp_count++;
             }
         }
+        bool sys_used_parallel = false;
         if (link_ok && parallel_jobs > 1u && sys_comp_count > 1u) {
+            sys_used_parallel = true;
             CliParJob *jobs = (CliParJob *)calloc(sys_comp_count, sizeof(CliParJob));
             size_t jn = 0u;
             if (jobs == NULL) { link_ok = false; }
@@ -4237,10 +4255,8 @@ int main(int argc, char **argv) {
                 if (is_link_object_path(inp) || is_shared_lib_path(inp)) {
                     link_ok = zeus_buf_push_u8(&cmd, ' ') && append_shell_quoted(&cmd, inp);
                 } else {
-                    size_t tlen = strlen(final_out) + 32u;
-                    char *tobj = (char *)malloc(tlen);
+                    char *tobj = cli_make_tmp_obj_path(final_out, idx);
                     if (tobj == NULL) { link_ok = false; break; }
-                    (void)snprintf(tobj, tlen, "%s.zeus_tmp_%zu.o", final_out, idx);
                     tmp_objs[tmp_count++] = tobj;
                     jobs[jn].in_path = inp;
                     jobs[jn].out_path = tobj;
@@ -4260,10 +4276,8 @@ int main(int argc, char **argv) {
                 if (is_link_object_path(inp) || is_shared_lib_path(inp)) {
                     link_ok = zeus_buf_push_u8(&cmd, ' ') && append_shell_quoted(&cmd, inp);
                 } else if (is_asm_source_path(inp)) {
-                    size_t tlen = strlen(final_out) + 32u;
-                    char *tobj = (char *)malloc(tlen);
+                    char *tobj = cli_make_tmp_obj_path(final_out, idx);
                     if (tobj == NULL) { link_ok = false; break; }
-                    (void)snprintf(tobj, tlen, "%s.zeus_tmp_%zu.o", final_out, idx);
                     tmp_objs[tmp_count++] = tobj;
                     if (!assemble_asm_input(zeus_get_target(ctx), inp, tobj, sysroot,
                                             explicit_target, &cfg.asm_flags, false, false,
@@ -4275,10 +4289,8 @@ int main(int argc, char **argv) {
                 } else {
                     ZeusStatus st = zeus_compile_file(ctx, inp);
                     if (st != ZEUS_OK) { link_ok = false; break; }
-                    size_t tlen = strlen(final_out) + 32u;
-                    char *tobj = (char *)malloc(tlen);
+                    char *tobj = cli_make_tmp_obj_path(final_out, idx);
                     if (tobj == NULL) { link_ok = false; break; }
-                    (void)snprintf(tobj, tlen, "%s.zeus_tmp_%zu.o", final_out, idx);
                     tmp_objs[tmp_count++] = tobj;
                     st = zeus_emit_object_file(ctx, tobj);
                     if (st != ZEUS_OK) { link_ok = false; break; }
@@ -4315,7 +4327,7 @@ int main(int argc, char **argv) {
         cli_compile_cfg_free(&cfg);
         free(inputs);
         free(ld_flags);
-        cli_finish_ctx(ctx, diag_format_json);
+        cli_finish_ctx(ctx, diag_format_json && !sys_used_parallel);
         argvec_free(&exp_args);
         return rc;
     }

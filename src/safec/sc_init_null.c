@@ -220,7 +220,7 @@ static bool type_may_reach_struct_rec(const ZeusType *ty, const ZeusType *target
     if (c->kind == TY_PTR) {
         if (c->base == NULL) { return false; }
         const ZeusType *bc = c->base->canon != NULL ? c->base->canon : c->base;
-        if (bc->kind == TY_VOID) { return false; }
+        if (bc->kind == TY_VOID) { return !bc->is_const; }
         if (bc->is_const && !sc_type_contains_pointer(bc, 0u)) { return false; }
         return type_may_reach_struct_rec(bc, target_st, depth + 1u);
     }
@@ -268,8 +268,17 @@ static bool call_can_preserve_member_root(const ScContext *sc, const ScCfg *cfg,
     if (sc_func_is_system_or_legacy(cf) || cf->type == NULL || cf->type->kind != TY_FUNC) {
         return false;
     }
+    if (cf->safec != NULL && cf->safec->is_unsafe) {
+        return false;
+    }
     const ZeusType *ft = cf->type;
     const ScFuncSummary *csum = sc_get_func_summary(sc, cf);
+    /* Pointers or address-taken locals may alias _Guarded_by globals mutated by extern or
+     * global-mutating callees; only preserve across callees proven not to mutate globals. */
+    if ((rv->type->kind == TY_PTR || null_var_is_addr_taken(s, root_var)) &&
+        (csum == NULL || csum->mutates_globals)) {
+        return false;
+    }
     const ZeusType *root_st = NULL;
     if (rv->type->kind == TY_PTR && rv->type->base != NULL &&
         (rv->type->base->kind == TY_STRUCT || rv->type->base->kind == TY_UNION)) {
@@ -1032,6 +1041,8 @@ static void record_var_assign_facts(NullCtx *nc, NullState *s, uint32_t dst_id,
     }
 }
 
+static void transfer_stmt_expr_stmt(NullCtx *nc, NullState *s, const ZeusStmt *st, uint32_t depth);
+
 static void transfer_expr_ex(NullCtx *nc, NullState *s, const ZeusExpr *e,
                              bool is_lval_write, bool is_null_test_op) {
     if (e == NULL) { return; }
@@ -1446,6 +1457,9 @@ static void transfer_expr_ex(NullCtx *nc, NullState *s, const ZeusExpr *e,
             break;
 
         case EXPR_STMT_EXPR:
+            if (e->stmt_expr.block != NULL) {
+                transfer_stmt_expr_stmt(nc, s, e->stmt_expr.block, 0u);
+            }
             if (e->stmt_expr.result != NULL) {
                 transfer_expr(nc, s, e->stmt_expr.result, false);
             }
@@ -1654,6 +1668,115 @@ static void transfer_expr_ex(NullCtx *nc, NullState *s, const ZeusExpr *e,
             break;
         }
     }
+}
+
+static void transfer_stmt_expr_stmt(NullCtx *nc, NullState *s, const ZeusStmt *st, uint32_t depth) {
+    if (st == NULL || depth > 16u) { return; }
+    bool saved_u = nc->sc->in_unsafe;
+    uint32_t saved_uid = nc->sc->active_unsafe_id;
+    if ((st->safec_flags & SC_STMT_UNSAFE) != 0u) {
+        nc->sc->in_unsafe = true;
+        nc->sc->active_unsafe_id = st->unsafe_region_id;
+    }
+    switch (st->kind) {
+        case STMT_BLOCK:
+            for (const ZeusStmt *sub = st->block.first; sub != NULL; sub = sub->next) {
+                transfer_stmt_expr_stmt(nc, s, sub, depth + 1u);
+            }
+            break;
+        case STMT_VAR_DECL:
+            if (st->var_decl.var != NULL && st->var_decl.var->static_global == NULL) {
+                const ZeusVar *v = st->var_decl.var;
+                if (st->var_decl.init != NULL) {
+                    transfer_init(nc, s, st->var_decl.init);
+                    if (st->var_decl.init->kind == INIT_EXPR) {
+                        record_var_assign_facts(nc, s, v->id, v->type, st->var_decl.init->expr);
+                    } else if (v->id < nc->var_count) {
+                        bs_set(s->init_bits, nc->var_count, v->id);
+                        bs_clr(s->must_init_pending, nc->var_count, v->id);
+                    }
+                } else if (v->id < nc->var_count) {
+                    if (var_is_must_init(v)) {
+                        bs_set(s->must_init_pending, nc->var_count, v->id);
+                    }
+                    if (v->type != NULL && v->type->kind == TY_PTR && sc_type_is_nullable(v->type)) {
+                        bs_set(s->nullable_bits, nc->var_count, v->id);
+                        bs_clr(s->narrowed_bits, nc->var_count, v->id);
+                    }
+                }
+            }
+            break;
+        case STMT_EXPR:
+            if (st->expr != NULL) { transfer_expr(nc, s, st->expr, false); }
+            break;
+        case STMT_IF: {
+            bool c_ptr = (st->if_stmt.cond != NULL && st->if_stmt.cond->type != NULL &&
+                          st->if_stmt.cond->type->kind == TY_PTR);
+            transfer_expr_ex(nc, s, st->if_stmt.cond, false, c_ptr);
+            NullState ts;
+            NullState fs;
+            null_state_alloc(nc->sc->arena, &ts, nc->words);
+            null_state_alloc(nc->sc->arena, &fs, nc->words);
+            null_state_copy(&ts, s, nc->words);
+            null_state_copy(&fs, s, nc->words);
+            apply_branch_edge(&ts, nc->var_count, st->if_stmt.cond, true);
+            apply_branch_edge(&fs, nc->var_count, st->if_stmt.cond, false);
+            transfer_stmt_expr_stmt(nc, &ts, st->if_stmt.then_stmt, depth + 1u);
+            if (st->if_stmt.else_stmt != NULL) {
+                transfer_stmt_expr_stmt(nc, &fs, st->if_stmt.else_stmt, depth + 1u);
+            }
+            null_state_copy(s, &ts, nc->words);
+            (void)state_join(s, &fs, nc->words);
+            break;
+        }
+        case STMT_WHILE:
+        case STMT_DO_WHILE: {
+            if (st->loop.cond != NULL) {
+                bool c_ptr = (st->loop.cond->type != NULL && st->loop.cond->type->kind == TY_PTR);
+                transfer_expr_ex(nc, s, st->loop.cond, false, c_ptr);
+            }
+            NullState ls;
+            null_state_alloc(nc->sc->arena, &ls, nc->words);
+            null_state_copy(&ls, s, nc->words);
+            if (st->loop.cond != NULL) {
+                apply_branch_edge(&ls, nc->var_count, st->loop.cond, true);
+            }
+            transfer_stmt_expr_stmt(nc, &ls, st->loop.body, depth + 1u);
+            (void)state_join(s, &ls, nc->words);
+            break;
+        }
+        case STMT_FOR:
+            for (const ZeusStmt *is = st->for_stmt.init; is != NULL; is = is->next) {
+                transfer_stmt_expr_stmt(nc, s, is, depth + 1u);
+            }
+            if (st->for_stmt.cond != NULL) {
+                bool c_ptr = (st->for_stmt.cond->type != NULL && st->for_stmt.cond->type->kind == TY_PTR);
+                transfer_expr_ex(nc, s, st->for_stmt.cond, false, c_ptr);
+            }
+            transfer_stmt_expr_stmt(nc, s, st->for_stmt.body, depth + 1u);
+            if (st->for_stmt.post != NULL) {
+                transfer_expr(nc, s, st->for_stmt.post, false);
+            }
+            break;
+        case STMT_SWITCH:
+            if (st->switch_stmt.cond != NULL) { transfer_expr(nc, s, st->switch_stmt.cond, false); }
+            transfer_stmt_expr_stmt(nc, s, st->switch_stmt.body, depth + 1u);
+            break;
+        case STMT_CASE:
+        case STMT_DEFAULT:
+            transfer_stmt_expr_stmt(nc, s, st->case_stmt.body, depth + 1u);
+            break;
+        case STMT_LABEL:
+            transfer_stmt_expr_stmt(nc, s, st->label_stmt.body, depth + 1u);
+            break;
+        case STMT_RETURN:
+            if (st->ret.value != NULL) { transfer_expr(nc, s, st->ret.value, false); }
+            break;
+        default:
+            break;
+    }
+    nc->sc->in_unsafe = saved_u;
+    nc->sc->active_unsafe_id = saved_uid;
 }
 
 static void analyze_func_init_null(ScContext *sc, const ScCfg *cfg,

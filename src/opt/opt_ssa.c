@@ -1190,7 +1190,8 @@ bool zeus_opt_pass_ro_struct_regs_params(ZeusIrFunc *fn, const ZeusTarget *targe
             bool uses_b = (op == IR_STORE || op == IR_VSTORE || op == IR_ICMP || op == IR_FCMP ||
                            op == IR_SELECT || op == IR_VSELECT || op == IR_CAS ||
                            op == IR_ATOMIC_STORE || op == IR_ATOMIC_RMW ||
-                           op == IR_ATOMIC_STORE16 || op == IR_ATOMIC_CAS16 ||
+                           op == IR_ATOMIC_LOAD16 || op == IR_ATOMIC_STORE16 ||
+                           op == IR_ATOMIC_CAS16 || op == IR_CPUID || op == IR_VA_ARG ||
                            op == IR_MUL || op == IR_SDIV || op == IR_UDIV || op == IR_SREM ||
                            op == IR_UREM || op == IR_AND || op == IR_OR || op == IR_XOR ||
                            op == IR_SHL || op == IR_LSHR || op == IR_ASHR || op == IR_ROTR ||
@@ -1202,7 +1203,7 @@ bool zeus_opt_pass_ro_struct_regs_params(ZeusIrFunc *fn, const ZeusTarget *targe
                            op == IR_VPACK || op == IR_VSMUL_SUM || op == IR_VSHUFFLE ||
                            op == IR_VEXT || op == IR_VNEON);
             bool uses_c = (op == IR_SELECT || op == IR_VSELECT || op == IR_CAS ||
-                           op == IR_ATOMIC_CAS16 || op == IR_VNEON);
+                           op == IR_ATOMIC_CAS16 || op == IR_CPUID || op == IR_VNEON);
             if (uses_b && ins->b < orig_insts && val_cand[ins->b] >= 0) {
                 cand_ok[val_cand[ins->b]] = 0u;
             }
@@ -2357,8 +2358,8 @@ static void load_elim_walk(LoadElimCtx *ctx, uint32_t b,
                 ZeusIrInst *mut = &fn->insts[cur];
                 mut->op = IR_TRUNC;
                 mut->a = src_v;
-                mut->b = 0u;
-                mut->c = 0u;
+                mut->b = ZEUS_IR_NONE;
+                mut->c = ZEUS_IR_NONE;
                 mut->is_volatile = false;
                 ctx->changed = true;
             } else {

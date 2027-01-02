@@ -302,6 +302,19 @@ static bool types_same_unqual(const ZeusType *a, const ZeusType *b) {
 
 static bool ptr_promises_equal(const ZeusType *a, const ZeusType *b) {
     if (a == NULL || b == NULL) { return true; }
+    bool ah = sc_type_is_owned_handle(a);
+    bool bh = sc_type_is_owned_handle(b);
+    if (ah != bh) { return false; }
+    if (ah && bh) {
+        const char *oa = (a->safec != NULL) ? a->safec->owned_by_fn.ptr : NULL;
+        const char *ob = (b->safec != NULL) ? b->safec->owned_by_fn.ptr : NULL;
+        if ((oa == NULL) != (ob == NULL) || (oa != NULL && strcmp(oa, ob) != 0)) {
+            return false;
+        }
+        int64_t sa = (a->safec != NULL) ? a->safec->owned_sentinel : 0;
+        int64_t sb = (b->safec != NULL) ? b->safec->owned_sentinel : 0;
+        if (sa != sb) { return false; }
+    }
     if (a->kind != TY_PTR || b->kind != TY_PTR) { return true; }
     if (sc_type_ptr_kind(a) != sc_type_ptr_kind(b)) { return false; }
     if (sc_type_is_nullable(a) != sc_type_is_nullable(b)) { return false; }
@@ -320,6 +333,10 @@ static bool ptr_promises_equal(const ZeusType *a, const ZeusType *b) {
     if ((ma != NULL && ma->is_until_next_call) != (mb != NULL && mb->is_until_next_call)) {
         return false;
     }
+    if ((ma != NULL && ma->is_inits) != (mb != NULL && mb->is_inits)) { return false; }
+    if ((ma != NULL && ma->is_inits_on_zero) != (mb != NULL && mb->is_inits_on_zero)) { return false; }
+    if ((ma != NULL && ma->is_consumes_on_nonnull) != (mb != NULL && mb->is_consumes_on_nonnull)) { return false; }
+    if (a->is_restrict != b->is_restrict) { return false; }
     int32_t ba = (ma != NULL) ? ma->bounds_ref_param : -1;
     int32_t bb = (mb != NULL) ? mb->bounds_ref_param : -1;
     if (ba != bb) { return false; }
@@ -3725,8 +3742,13 @@ static void check_expr(SubsetState *st, const ZeusExpr *e, bool is_direct_callee
                     e->unary.operand->unary.operand->kind == EXPR_SAFEC_INTRINSIC &&
                     e->unary.operand->unary.operand->safec_intr.intr_kind == SC_INTR_COUNTED_BY_REF) {
                     (void)sc_error(st->sc, 33u, e->loc, false,
-                                   "update count and pointer together with _Set() or wrap in __unsafe",
-                                   "cannot modify __counted_by count via __builtin_counted_by_ref() outside __unsafe");
+                                   "cannot modify __counted_by count via __builtin_counted_by_ref() outside __unsafe",
+                                   "update count and pointer together with _Set() or wrap in __unsafe");
+                }
+                if (expr_derefs_null_terminated(e->unary.operand)) {
+                    (void)sc_error(st->sc, 34u, e->loc, false,
+                                   "modifying a __null_terminated element via ++/-- may overwrite the NUL terminator",
+                                   "use a __counted_by buffer for mutable strings or write only '\\0'");
                 }
                 restrict_record_lval_mutation(st, e->unary.operand, e->loc);
             }
@@ -3735,6 +3757,20 @@ static void check_expr(SubsetState *st, const ZeusExpr *e, bool is_direct_callee
 
         case EXPR_POST_INC:
         case EXPR_POST_DEC:
+            if (e->unary.operand != NULL && e->unary.operand->kind == EXPR_UNARY &&
+                e->unary.operand->unary.op == UN_DEREF &&
+                e->unary.operand->unary.operand != NULL &&
+                e->unary.operand->unary.operand->kind == EXPR_SAFEC_INTRINSIC &&
+                e->unary.operand->unary.operand->safec_intr.intr_kind == SC_INTR_COUNTED_BY_REF) {
+                (void)sc_error(st->sc, 33u, e->loc, false,
+                               "cannot modify __counted_by count via __builtin_counted_by_ref() outside __unsafe",
+                               "update count and pointer together with _Set() or wrap in __unsafe");
+            }
+            if (expr_derefs_null_terminated(e->unary.operand)) {
+                (void)sc_error(st->sc, 34u, e->loc, false,
+                               "modifying a __null_terminated element via ++/-- may overwrite the NUL terminator",
+                               "use a __counted_by buffer for mutable strings or write only '\\0'");
+            }
             restrict_record_lval_mutation(st, e->unary.operand, e->loc);
             check_expr(st, e->unary.operand, false, false, false);
             break;
@@ -4368,14 +4404,9 @@ static void check_stmt(SubsetState *st, const ZeusStmt *s) {
                 check_stmt(st, s->if_stmt.else_stmt);
                 for (uint32_t k = 0u; k < snap_n && k < st->restrict_count; k++) {
                     st->restrict_bindings[k].self_mutated =
-                        st->restrict_bindings[k].self_mutated && then_self[k];
+                        st->restrict_bindings[k].self_mutated || then_self[k];
                     st->restrict_bindings[k].other_mutated =
-                        st->restrict_bindings[k].other_mutated && then_other[k];
-                }
-            } else {
-                for (uint32_t k = 0u; k < snap_n && k < st->restrict_count; k++) {
-                    st->restrict_bindings[k].self_mutated = saved_self[k];
-                    st->restrict_bindings[k].other_mutated = saved_other[k];
+                        st->restrict_bindings[k].other_mutated || then_other[k];
                 }
             }
             break;
@@ -4618,25 +4649,6 @@ static void verify_cb_uses_in_init(SubsetState *st, const ZeusInit *init, const 
     if (init->kind == INIT_EXPR) {
         verify_cb_uses_in_expr(st, init->expr, cb, NULL);
     } else if (init->kind == INIT_LIST) {
-        if (init->type != NULL && init->type->kind == TY_STRUCT) {
-            const ZeusType *sc_ty = init->type->canon != NULL ? init->type->canon : init->type;
-            for (const ZeusField *f = sc_ty->fields; f != NULL; f = f->next) {
-                bool f_must = (f->safec != NULL && f->safec->is_must_init) ||
-                              sc_type_is_must_init(f->type);
-                if (!f_must) { continue; }
-                bool found = false;
-                for (const ZeusInitItem *it = init->items; it != NULL; it = it->next) {
-                    if (it->field == f) { found = true; break; }
-                }
-                if (!found) {
-                    (void)sc_errorf(st->sc, 211u, init->loc, false,
-                                    "explicitly initialize every _Must_init field in the struct initializer",
-                                    "initializer for struct '%s' omits _Must_init field '%s'",
-                                    sc_ty->tag.ptr != NULL ? sc_ty->tag.ptr : "<anon>",
-                                    f->name.ptr != NULL ? f->name.ptr : "<anon>");
-                }
-            }
-        }
         for (const ZeusInitItem *it = init->items; it != NULL; it = it->next) {
             verify_cb_uses_in_init(st, it->value, cb);
         }

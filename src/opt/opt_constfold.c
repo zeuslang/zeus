@@ -1344,15 +1344,15 @@ bool zeus_opt_pass_const_fold_and_simplify(ZeusIrFunc *fn, ZeusArena *ar) {
                         cur = next;
                         continue;
                     }
-                    /* Stack/global addresses (IR_ALLOCA/IR_SYM_ADDR/IR_GLOBAL_ADDR) are never NULL */
+                    /* Stack addresses (IR_ALLOCA) are never NULL; symbols may be weak */
                     if ((ins->cmp == IR_CMP_EQ || ins->cmp == IR_CMP_NE) &&
                         fn->insts[ins->b].op == IR_CONST_I && fn->insts[ins->b].imm_u64 == 0u) {
                         uint32_t pv = ins->a;
-                        if (fn->insts[pv].op == IR_PTRTOINT && fn->insts[pv].a < fn->inst_count) {
+                        if (fn->insts[pv].op == IR_PTRTOINT && fn->insts[pv].type == IR_I64 &&
+                            fn->insts[pv].a < fn->inst_count) {
                             pv = fn->insts[pv].a;
                         }
-                        ZeusIrOp pop = fn->insts[pv].op;
-                        if (pop == IR_ALLOCA || pop == IR_SYM_ADDR || pop == IR_GLOBAL_ADDR) {
+                        if (fn->insts[pv].op == IR_ALLOCA) {
                             ins->op = IR_CONST_I;
                             ins->imm_u64 = (ins->cmp == IR_CMP_NE) ? 1u : 0u;
                             ins->a = ins->b = ZEUS_IR_NONE;
@@ -1787,7 +1787,8 @@ typedef struct GvnCtx {
 static uint32_t gvn_unwrap_ptr_cast(const ZeusIrFunc *fn, uint32_t v) {
     for (uint32_t depth = 0u; depth < 8u && v < fn->inst_count; depth++) {
         const ZeusIrInst *ins = &fn->insts[v];
-        if ((ins->op == IR_PTRTOINT || ins->op == IR_INTTOPTR || ins->op == IR_COPY) &&
+        if (((ins->op == IR_PTRTOINT && ins->type == IR_I64) ||
+             ins->op == IR_INTTOPTR || ins->op == IR_COPY) &&
             ins->a < fn->inst_count) {
             v = ins->a;
             continue;
@@ -1832,7 +1833,8 @@ static void gvn_eval_urange(const GvnCtx *ctx, uint32_t v, uint32_t depth,
         *out_max = hi;
         return;
     }
-    if (ins->op == IR_COPY || ins->op == IR_PTRTOINT || ins->op == IR_INTTOPTR) {
+    if (ins->op == IR_COPY || (ins->op == IR_PTRTOINT && ins->type == IR_I64) ||
+        ins->op == IR_INTTOPTR) {
         uint64_t alo = 0u, ahi = tmax;
         gvn_eval_urange(ctx, ins->a, depth + 1u, &alo, &ahi);
         if (alo > lo) { lo = alo; }
@@ -1904,10 +1906,11 @@ static bool gvn_decompose_affine(const ZeusIrFunc *fn, uint32_t v, uint32_t dept
     if (v >= fn->inst_count || depth > 4u) { return false; }
     const ZeusIrInst *ins = &fn->insts[v];
     if (ins->op == IR_ADD && (ins->type == IR_I32 || ins->type == IR_I64)) {
+        uint64_t tmax = gvn_type_umax((ZeusIrType)ins->type);
         if (ins->b < fn->inst_count && fn->insts[ins->b].op == IR_CONST_I) {
-            uint64_t c = fn->insts[ins->b].imm_u64 & gvn_type_umax((ZeusIrType)ins->type);
+            uint64_t c = fn->insts[ins->b].imm_u64 & tmax;
             if (gvn_decompose_affine(fn, ins->a, depth + 1u, out_base, out_scale, out_off)) {
-                if (*out_off <= UINT64_MAX - c) { *out_off += c; return true; }
+                if (*out_off <= tmax - c) { *out_off += c; return true; }
                 return false;
             }
             *out_base = ins->a;
@@ -1916,9 +1919,9 @@ static bool gvn_decompose_affine(const ZeusIrFunc *fn, uint32_t v, uint32_t dept
             return true;
         }
         if (ins->a < fn->inst_count && fn->insts[ins->a].op == IR_CONST_I) {
-            uint64_t c = fn->insts[ins->a].imm_u64 & gvn_type_umax((ZeusIrType)ins->type);
+            uint64_t c = fn->insts[ins->a].imm_u64 & tmax;
             if (gvn_decompose_affine(fn, ins->b, depth + 1u, out_base, out_scale, out_off)) {
-                if (*out_off <= UINT64_MAX - c) { *out_off += c; return true; }
+                if (*out_off <= tmax - c) { *out_off += c; return true; }
                 return false;
             }
             *out_base = ins->b;
@@ -1962,6 +1965,7 @@ static bool gvn_rel_proves_ule(const GvnCtx *ctx, uint32_t a, uint32_t b) {
         return false;
     }
     uint64_t tmax = gvn_type_umax((ZeusIrType)fn->insts[a].type);
+    if (a_off > tmax) { return false; }
     for (uint32_t i = 0u; i < ctx->rel_len; i++) {
         if (ctx->rels[i].hi != b) { continue; }
         uint32_t r_base = ZEUS_IR_NONE;
@@ -1969,7 +1973,7 @@ static bool gvn_rel_proves_ule(const GvnCtx *ctx, uint32_t a, uint32_t b) {
         if (!gvn_decompose_affine(fn, ctx->rels[i].lo, 0u, &r_base, &r_scale, &r_off)) {
             continue;
         }
-        if (r_scale != a_scale) { continue; }
+        if (r_scale != a_scale || r_off > tmax) { continue; }
         uint64_t rmin = 0u, rmax = tmax;
         gvn_eval_urange(ctx, r_base, 0u, &rmin, &rmax);
         if (rmax > tmax / a_scale || rmax * a_scale > tmax - r_off) { continue; }
@@ -2226,7 +2230,8 @@ static void gvn_walk(GvnCtx *ctx, uint32_t bb) {
             GvnEntry key;
             key.op = ins->op;
             key.type = ins->type;
-            key.cmp = (ins->op == IR_ICMP || ins->op == IR_FCMP) ? ins->cmp : IR_CMP_EQ;
+            key.cmp = (ins->op == IR_ICMP || ins->op == IR_FCMP || ins->op == IR_CRC32)
+                          ? ins->cmp : IR_CMP_EQ;
             key.a = ins->a;
             key.b = ins->b;
             key.imm = (ins->op == IR_CONST_I || ins->op == IR_CONST_F) ? ins->imm_u64 : 0u;

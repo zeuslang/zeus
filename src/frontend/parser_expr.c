@@ -638,7 +638,13 @@ static ZeusInit *parse_initializer_ex_impl(Parser *p, ZeusType *ty, bool allow_e
     stack[0].base_off = 0u;
     stack[0].idx = 0u;
     stack[0].field = (ty->kind == TY_STRUCT || ty->kind == TY_UNION) ? ty->fields : NULL;
-    ZeusField *active_union_field = NULL;
+    typedef struct ActiveUnionRec {
+        uint64_t off;
+        uint64_t size;
+        const ZeusField *field;
+    } ActiveUnionRec;
+    ActiveUnionRec active_unions[16];
+    uint32_t active_union_cnt = 0u;
     uint64_t max_idx = 0u;
     bool warned_excess = false;
 
@@ -880,14 +886,60 @@ static ZeusInit *parse_initializer_ex_impl(Parser *p, ZeusType *ty, bool allow_e
         }
 
         ZeusInit *sub = parse_initializer_ex(p, elem_ty, true);
-        if (ty->kind == TY_UNION && depth > 0u && stack[0].field != NULL) {
-            if (active_union_field != NULL && stack[0].field != active_union_field) {
-                /* C11 6.7.9p19: switching active union member clears prior member init */
-                head = NULL;
-                tail = NULL;
-                init->item_count = 0u;
+        /* C11 6.7.9p19: switching active member of any top-level or nested union clears prior init */
+        for (uint32_t ui = 0u; ui < depth; ui++) {
+            if (stack[ui].ty == NULL || stack[ui].ty->kind != TY_UNION ||
+                stack[ui].field == NULL) {
+                continue;
             }
-            active_union_field = stack[0].field;
+            uint64_t u_off = stack[ui].base_off;
+            uint64_t u_sz = stack[ui].ty->size;
+            const ZeusField *uf = stack[ui].field;
+            bool found_u = false;
+            for (uint32_t ai = 0u; ai < active_union_cnt; ai++) {
+                if (active_unions[ai].off == u_off && active_unions[ai].size == u_sz) {
+                    found_u = true;
+                    if (active_unions[ai].field != uf) {
+                        uint64_t u_end = u_off + u_sz;
+                        ZeusInitItem *prev = NULL;
+                        ZeusInitItem *cur = head;
+                        while (cur != NULL) {
+                            ZeusInitItem *nxt = cur->next;
+                            bool inside = (ui == 0u && ty->kind == TY_UNION) ||
+                                          (u_sz > 0u && cur->offset >= u_off && cur->offset < u_end);
+                            if (inside) {
+                                if (prev == NULL) { head = nxt; }
+                                else { prev->next = nxt; }
+                                if (tail == cur) { tail = prev; }
+                                if (init->item_count > 0u) { init->item_count--; }
+                            } else {
+                                prev = cur;
+                            }
+                            cur = nxt;
+                        }
+                        /* Drop nested union records inside this union range */
+                        for (uint32_t aj = 0u; aj < active_union_cnt; ) {
+                            if (aj != ai && u_sz > 0u &&
+                                active_unions[aj].off >= u_off &&
+                                active_unions[aj].off < u_end &&
+                                active_unions[aj].size <= u_sz) {
+                                active_unions[aj] = active_unions[--active_union_cnt];
+                                if (ai == active_union_cnt) { ai = aj; }
+                            } else {
+                                aj++;
+                            }
+                        }
+                        active_unions[ai].field = uf;
+                    }
+                    break;
+                }
+            }
+            if (!found_u && active_union_cnt < 16u) {
+                active_unions[active_union_cnt].off = u_off;
+                active_unions[active_union_cnt].size = u_sz;
+                active_unions[active_union_cnt].field = uf;
+                active_union_cnt++;
+            }
         }
         if (item_valid) {
             for (uint64_t ri = 0u; ri < range_count; ri++) {

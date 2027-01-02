@@ -861,6 +861,42 @@ static void test_x64_and_const_eval_coverage(void) {
     }
 }
 
+static void test_audit_jit_lexer_and_wasm(void) {
+    /* 1. JIT .bss and .rodata honor _Alignas(64) */
+    const char *jit_src =
+        "#include <stdint.h>\n"
+        "int pad_data[4] = {1, 2, 3, 4};\n"
+        "_Alignas(64) int aligned_bss[16];\n"
+        "_Alignas(64) const int aligned_ro[16] = {7};\n"
+        "int check_align(void) {\n"
+        "    uintptr_t b = (uintptr_t)&aligned_bss[0];\n"
+        "    uintptr_t r = (uintptr_t)&aligned_ro[0];\n"
+        "    return ((b & 63u) == 0u && (r & 63u) == 0u && aligned_ro[0] == 7 && pad_data[3] == 4) ? 42 : 0;\n"
+        "}\n";
+    ZeusContext *jctx = zeus_new();
+    assert_ok(jctx != NULL, "jit align ctx");
+    assert_ok(zeus_add_string(jctx, "jit_align.c", jit_src, strlen(jit_src)) == ZEUS_OK, "jit align add");
+    assert_ok(zeus_jit_finalize(jctx) == ZEUS_OK, "jit align finalize");
+    int (*fn)(void) = NULL;
+    void *sym = zeus_jit_get_symbol(jctx, "check_align");
+    assert_ok(sym != NULL, "jit align sym");
+    memcpy(&fn, &sym, sizeof(fn));
+    assert_ok(fn() == 42, "jit .bss/.rodata 64-byte alignment");
+    zeus_free(jctx);
+
+    /* 2. Malformed float literals (hex float missing p, exponent missing digits) rejected */
+    const char *bad_f1 = "double x = 0x1.5;\n";
+    const char *bad_f2 = "double y = 1.0e;\n";
+    ZeusContext *fctx1 = zeus_new();
+    assert_ok(zeus_compile_string(fctx1, "bad_f1.c", bad_f1, strlen(bad_f1)) != ZEUS_OK,
+              "reject hex float without exponent");
+    zeus_free(fctx1);
+    ZeusContext *fctx2 = zeus_new();
+    assert_ok(zeus_compile_string(fctx2, "bad_f2.c", bad_f2, strlen(bad_f2)) != ZEUS_OK,
+              "reject float exponent without digits");
+    zeus_free(fctx2);
+}
+
 int main(void) {
     test_fast_o0_paths();
     test_ir_verifier_negatives();
@@ -869,6 +905,7 @@ int main(void) {
     test_warnings_const_eval_and_api();
     test_safec_coverage_gaps();
     test_x64_and_const_eval_coverage();
-    printf("test_coverage_gaps: ALL 7 BLIND-SPOT & REGRESSION SUITES PASSED!\n");
+    test_audit_jit_lexer_and_wasm();
+    printf("test_coverage_gaps: ALL 8 BLIND-SPOT & REGRESSION SUITES PASSED!\n");
     return 0;
 }

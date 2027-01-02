@@ -2392,6 +2392,16 @@ static bool macho_build_chained_fixups(Linker *lk, const ZeusMachoLinkOptions *o
 
     if (lk->fixup_count > 1u) {
         qsort(lk->fixups, lk->fixup_count, sizeof(DataFixup), cmp_fixups);
+        /* Deduplicate identical offsets so next_words is never 0 before chain end */
+        uint32_t w = 0u;
+        for (uint32_t i = 0u; i < lk->fixup_count; i++) {
+            if (w > 0u && lk->fixups[i].data_seg_off == lk->fixups[w - 1u].data_seg_off) {
+                lk->fixups[w - 1u] = lk->fixups[i];
+            } else {
+                lk->fixups[w++] = lk->fixups[i];
+            }
+        }
+        lk->fixup_count = w;
     }
 
     uint32_t data_pages = (has_data_seg && lay->data_filesize > 0u)

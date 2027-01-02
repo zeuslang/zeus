@@ -501,13 +501,23 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
     size_t win_pdata_len = 0u;
 #endif
 
+    size_t ro_al = obj->rodata_align > 16u ? (size_t)obj->rodata_align : 16u;
+    if ((ro_al & (ro_al - 1u)) != 0u) { ro_al = 64u; }
+    if (ro_al > page_sz) { ro_al = page_sz; }
+    size_t veneer_slots = obj->sym_count;
+    for (uint32_t ri = 0u; ri < obj->reloc_count; ri++) {
+        if (obj->relocs[ri].section == ZEUS_SEC_TEXT && obj->relocs[ri].addend != 0) {
+            veneer_slots++;
+        }
+    }
+
     if (!zeus_align_up_size(text_len, 16u, &veneers_off) ||
-        !zeus_mul_size(obj->sym_count, 48u, &max_veneers) ||
+        !zeus_mul_size(veneer_slots, 48u, &max_veneers) ||
         !zeus_add_size(veneers_off, max_veneers, &got_off) ||
         !zeus_align_up_size(got_off, 8u, &got_off) ||
         !zeus_mul_size(obj->sym_count, 8u, &max_got) ||
         !zeus_add_size(got_off, max_got, &rodata_off) ||
-        !zeus_align_up_size(rodata_off, 16u, &rodata_off) ||
+        !zeus_align_up_size(rodata_off, ro_al, &rodata_off) ||
         !zeus_add_size(rodata_off, obj->rodata.len, &code_needed)) {
         goto fail;
     }
@@ -544,7 +554,10 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
 
     /* Writable non-executable RW data region: [ .data | .bss ] */
     if (need_data) {
-        if (!zeus_align_up_size(obj->data.len, 16u, &bss_off) ||
+        size_t bss_al = obj->bss_align > 16u ? (size_t)obj->bss_align : 16u;
+        if ((bss_al & (bss_al - 1u)) != 0u) { bss_al = 64u; }
+        if (bss_al > page_sz) { bss_al = page_sz; }
+        if (!zeus_align_up_size(obj->data.len, bss_al, &bss_off) ||
             !zeus_add_size(bss_off, (size_t)obj->bss_size, &data_needed) ||
             !zeus_align_up_size(data_needed > 0u ? data_needed : 16u, page_sz, &data_map_size)) {
             goto fail;
@@ -835,7 +848,8 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
                                 delta >= -(INT64_C(1) << 27) &&
                                 delta < (INT64_C(1) << 27);
                 if (!in_range) {
-                    if (veneer_addrs[r->sym_idx] == 0u) {
+                    uintptr_t vaddr = (r->addend == 0) ? veneer_addrs[r->sym_idx] : 0u;
+                    if (vaddr == 0u) {
                         if (next_veneer_off + 16u > got_off) {
                             zeus_diag_emit(diags, ZEUS_DIAG_ERROR, (ZeusSourceLoc){0},
                                           "jit: ARM64 veneer pool exhausted");
@@ -846,10 +860,11 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
                         zeus_write_le32(vptr + 0u, arm64_ldr_lit64(ARM64_X16, 2));
                         zeus_write_le32(vptr + 4u, arm64_br(ARM64_X16));
                         zeus_write_le64(vptr + 8u, (uint64_t)target);
-                        veneer_addrs[r->sym_idx] = (uintptr_t)vptr;
+                        vaddr = (uintptr_t)vptr;
+                        if (r->addend == 0) { veneer_addrs[r->sym_idx] = vaddr; }
                         next_veneer_off += 16u;
                     }
-                    bool vok = signed_addr_diff(veneer_addrs[r->sym_idx], place, &delta);
+                    bool vok = signed_addr_diff(vaddr, place, &delta);
                     if (!vok || (delta & 3) != 0 ||
                         delta < -(INT64_C(1) << 27) || delta >= (INT64_C(1) << 27)) {
                         zeus_diag_emit(diags, ZEUS_DIAG_ERROR, (ZeusSourceLoc){0},
@@ -1007,9 +1022,13 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
                 break;
 
             case ZEUS_RELOC_ABS64:
-                if (r->offset + 8u <= text_len) {
-                    zeus_write_le64(code_mem + r->offset, (uint64_t)target);
+                if (r->offset > text_len || text_len - r->offset < 8u) {
+                    zeus_diag_emit(diags, ZEUS_DIAG_ERROR, (ZeusSourceLoc){0},
+                                  "jit: ABS64 relocation out of bounds");
+                    ok = false;
+                    break;
                 }
+                zeus_write_le64(code_mem + r->offset, (uint64_t)target);
                 break;
 
             case ZEUS_RELOC_X86_64_BRANCH32: {
@@ -1018,7 +1037,8 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
                 bool in_range = signed_addr_diff(target, next_ip, &delta) &&
                                 delta >= INT32_MIN && delta <= INT32_MAX;
                 if (!in_range) {
-                    if (veneer_addrs[r->sym_idx] == 0u) {
+                    uintptr_t vaddr = (r->addend == 0) ? veneer_addrs[r->sym_idx] : 0u;
+                    if (vaddr == 0u) {
                         if (next_veneer_off + 16u > got_off) {
                             zeus_diag_emit(diags, ZEUS_DIAG_ERROR, (ZeusSourceLoc){0},
                                           "jit: x86_64 veneer pool exhausted");
@@ -1030,10 +1050,11 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
                         vptr[0] = 0xffu; vptr[1] = 0x25u;
                         zeus_write_le32(vptr + 2u, 0u);
                         zeus_write_le64(vptr + 6u, (uint64_t)target);
-                        veneer_addrs[r->sym_idx] = (uintptr_t)vptr;
+                        vaddr = (uintptr_t)vptr;
+                        if (r->addend == 0) { veneer_addrs[r->sym_idx] = vaddr; }
                         next_veneer_off += 16u;
                     }
-                    bool vok = signed_addr_diff(veneer_addrs[r->sym_idx], next_ip, &delta);
+                    bool vok = signed_addr_diff(vaddr, next_ip, &delta);
                     if (!vok || delta < INT32_MIN || delta > INT32_MAX) {
                         zeus_diag_emit(diags, ZEUS_DIAG_ERROR, (ZeusSourceLoc){0},
                                       "jit: x86_64 veneer branch out of range");
@@ -1165,7 +1186,8 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
                 bool in_range = signed_addr_diff(target, place, &delta) &&
                                 zeus_rv64_in_pcrel32_range(delta);
                 if (!in_range) {
-                    if (veneer_addrs[r->sym_idx] == 0u) {
+                    uintptr_t vaddr = (r->addend == 0) ? veneer_addrs[r->sym_idx] : 0u;
+                    if (vaddr == 0u) {
                         if (next_veneer_off + 24u > got_off) {
                             zeus_diag_emit(diags, ZEUS_DIAG_ERROR, (ZeusSourceLoc){0},
                                           "jit: RV64 veneer pool exhausted");
@@ -1179,10 +1201,11 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
                         zeus_write_le32(vptr +  8u, rv64_jr(RV64_T1));
                         zeus_write_le32(vptr + 12u, rv64_nop());
                         zeus_write_le64(vptr + 16u, (uint64_t)target);
-                        veneer_addrs[r->sym_idx] = (uintptr_t)vptr;
+                        vaddr = (uintptr_t)vptr;
+                        if (r->addend == 0) { veneer_addrs[r->sym_idx] = vaddr; }
                         next_veneer_off += 24u;
                     }
-                    if (!signed_addr_diff(veneer_addrs[r->sym_idx], place, &delta) ||
+                    if (!signed_addr_diff(vaddr, place, &delta) ||
                         !zeus_rv64_in_pcrel32_range(delta)) {
                         zeus_diag_emit(diags, ZEUS_DIAG_ERROR, (ZeusSourceLoc){0},
                                       "jit: RV64 veneer branch out of range");
@@ -1259,9 +1282,9 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
                         }
                     }
                 }
-                if (hi_r == NULL) {
+                if (hi_r == NULL || hi_r->sym_idx >= obj->sym_count) {
                     zeus_diag_emit(diags, ZEUS_DIAG_ERROR, (ZeusSourceLoc){0},
-                                  "jit: RV64 PCREL_LO12 missing paired HI20 relocation");
+                                  "jit: RV64 PCREL_LO12 missing or invalid paired HI20 relocation");
                     ok = false;
                     break;
                 }
@@ -1352,6 +1375,14 @@ bool zeus_jit_load(ZeusJitImage *jit, const ZeusObjImage *obj,
                 ZeusSourceLoc loc = {NULL, 0u, 0u, 0u, 0u};
                 zeus_diag_emit(diags, ZEUS_DIAG_ERROR, loc,
                               "jit: PIC dynamic TLS relocation unsupported in in-process JIT");
+                ok = false;
+                break;
+            }
+
+            default: {
+                ZeusSourceLoc loc = {NULL, 0u, 0u, 0u, 0u};
+                zeus_diag_emit(diags, ZEUS_DIAG_ERROR, loc,
+                              "jit: unsupported relocation kind");
                 ok = false;
                 break;
             }
@@ -1450,6 +1481,25 @@ fail:
     free(veneer_addrs);
     jit_tls_state_free(tls_state);
     jit_unmap_code_and_data(code_mem, code_map_size, data_mem, data_map_size);
+#if defined(__linux__)
+    if (jit->libm_handle != NULL) {
+        (void)dlclose(jit->libm_handle);
+        jit->libm_handle = NULL;
+    }
+    if (jit->libgcc_handle != NULL) {
+        (void)dlclose(jit->libgcc_handle);
+        jit->libgcc_handle = NULL;
+    }
+#elif defined(_WIN32)
+    if (jit->libm_handle != NULL) {
+        (void)FreeLibrary((HMODULE)jit->libm_handle);
+        jit->libm_handle = NULL;
+    }
+    if (jit->libgcc_handle != NULL) {
+        (void)FreeLibrary((HMODULE)jit->libgcc_handle);
+        jit->libgcc_handle = NULL;
+    }
+#endif
     return false;
 #endif
 }

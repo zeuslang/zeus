@@ -604,11 +604,12 @@ static bool vm_eval_fcmp(ZeusIrCmp cmp, ZeusIrType ty, const ZeusVmReg *ra, cons
 }
 
 static void vm_exec_simd(const ZeusBcInst *ins, ZeusVmReg *regs) {
-    ZeusVmReg *d = &regs[ins->dst];
-    const ZeusVmReg *a = &regs[ins->a];
-    const ZeusVmReg *b = &regs[ins->b];
+    const ZeusVmReg av = regs[ins->a];
+    const ZeusVmReg *a = &av;
+    ZeusVmReg out;
+    memset(&out, 0, sizeof(out));
+    ZeusVmReg *d = &out;
     ZeusIrType ty = (ZeusIrType)ins->type;
-    memset(d, 0, sizeof(*d));
 
     switch ((ZeusBcOp)ins->op) {
         case BC_VSPLAT:
@@ -627,7 +628,8 @@ static void vm_exec_simd(const ZeusBcInst *ins, ZeusVmReg *regs) {
             }
             break;
 
-        case BC_VADD:
+        case BC_VADD: {
+            const ZeusVmReg *b = &regs[ins->b];
             if (ty == IR_V16I8) { for (int i = 0; i < 16; i++) { d->u8[i] = (uint8_t)(a->u8[i] + b->u8[i]); } }
             else if (ty == IR_V8I16) { for (int i = 0; i < 8; i++) { d->u16[i] = (uint16_t)(a->u16[i] + b->u16[i]); } }
             else if (ty == IR_V4I32) { for (int i = 0; i < 4; i++) { d->u32[i] = a->u32[i] + b->u32[i]; } }
@@ -635,8 +637,10 @@ static void vm_exec_simd(const ZeusBcInst *ins, ZeusVmReg *regs) {
             else if (ty == IR_V4F32) { for (int i = 0; i < 4; i++) { d->f32[i] = a->f32[i] + b->f32[i]; } }
             else if (ty == IR_V2F64) { for (int i = 0; i < 2; i++) { d->f64[i] = a->f64[i] + b->f64[i]; } }
             break;
+        }
 
-        case BC_VSUB:
+        case BC_VSUB: {
+            const ZeusVmReg *b = &regs[ins->b];
             if (ty == IR_V16I8) { for (int i = 0; i < 16; i++) { d->u8[i] = (uint8_t)(a->u8[i] - b->u8[i]); } }
             else if (ty == IR_V8I16) { for (int i = 0; i < 8; i++) { d->u16[i] = (uint16_t)(a->u16[i] - b->u16[i]); } }
             else if (ty == IR_V4I32) { for (int i = 0; i < 4; i++) { d->u32[i] = a->u32[i] - b->u32[i]; } }
@@ -644,32 +648,126 @@ static void vm_exec_simd(const ZeusBcInst *ins, ZeusVmReg *regs) {
             else if (ty == IR_V4F32) { for (int i = 0; i < 4; i++) { d->f32[i] = a->f32[i] - b->f32[i]; } }
             else if (ty == IR_V2F64) { for (int i = 0; i < 2; i++) { d->f64[i] = a->f64[i] - b->f64[i]; } }
             break;
+        }
 
-        case BC_VMUL:
-            if (ty == IR_V8I16) { for (int i = 0; i < 8; i++) { d->u16[i] = (uint16_t)(a->u16[i] * b->u16[i]); } }
+        case BC_VMUL: {
+            const ZeusVmReg *b = &regs[ins->b];
+            if (ty == IR_V16I8) { for (int i = 0; i < 16; i++) { d->u8[i] = (uint8_t)(a->u8[i] * b->u8[i]); } }
+            else if (ty == IR_V8I16) { for (int i = 0; i < 8; i++) { d->u16[i] = (uint16_t)(a->u16[i] * b->u16[i]); } }
             else if (ty == IR_V4I32) { for (int i = 0; i < 4; i++) { d->u32[i] = a->u32[i] * b->u32[i]; } }
+            else if (ty == IR_V2I64) { for (int i = 0; i < 2; i++) { d->u64[i] = a->u64[i] * b->u64[i]; } }
             else if (ty == IR_V4F32) { for (int i = 0; i < 4; i++) { d->f32[i] = a->f32[i] * b->f32[i]; } }
             else if (ty == IR_V2F64) { for (int i = 0; i < 2; i++) { d->f64[i] = a->f64[i] * b->f64[i]; } }
             break;
+        }
 
-        case BC_VFDIV:
+        case BC_VFDIV: {
+            const ZeusVmReg *b = &regs[ins->b];
             if (ty == IR_V4F32) { for (int i = 0; i < 4; i++) { d->f32[i] = a->f32[i] / b->f32[i]; } }
             else if (ty == IR_V2F64) { for (int i = 0; i < 2; i++) { d->f64[i] = a->f64[i] / b->f64[i]; } }
             break;
+        }
 
-        case BC_VAND: d->u64[0] = a->u64[0] & b->u64[0]; d->u64[1] = a->u64[1] & b->u64[1]; break;
-        case BC_VOR:  d->u64[0] = a->u64[0] | b->u64[0]; d->u64[1] = a->u64[1] | b->u64[1]; break;
-        case BC_VXOR: d->u64[0] = a->u64[0] ^ b->u64[0]; d->u64[1] = a->u64[1] ^ b->u64[1]; break;
+        case BC_VAND: {
+            const ZeusVmReg *b = &regs[ins->b];
+            d->u64[0] = a->u64[0] & b->u64[0]; d->u64[1] = a->u64[1] & b->u64[1];
+            break;
+        }
+        case BC_VOR: {
+            const ZeusVmReg *b = &regs[ins->b];
+            d->u64[0] = a->u64[0] | b->u64[0]; d->u64[1] = a->u64[1] | b->u64[1];
+            break;
+        }
+        case BC_VXOR: {
+            const ZeusVmReg *b = &regs[ins->b];
+            d->u64[0] = a->u64[0] ^ b->u64[0]; d->u64[1] = a->u64[1] ^ b->u64[1];
+            break;
+        }
 
-        case BC_VSMIN: for (int i = 0; i < 4; i++) { d->i32[i] = a->i32[i] < b->i32[i] ? a->i32[i] : b->i32[i]; } break;
-        case BC_VSMAX: for (int i = 0; i < 4; i++) { d->i32[i] = a->i32[i] > b->i32[i] ? a->i32[i] : b->i32[i]; } break;
-        case BC_VUMIN: for (int i = 0; i < 4; i++) { d->u32[i] = a->u32[i] < b->u32[i] ? a->u32[i] : b->u32[i]; } break;
-        case BC_VUMAX: for (int i = 0; i < 4; i++) { d->u32[i] = a->u32[i] > b->u32[i] ? a->u32[i] : b->u32[i]; } break;
+        case BC_VSMIN: {
+            const ZeusVmReg *b = &regs[ins->b];
+            if (ty == IR_V16I8) { for (int i = 0; i < 16; i++) { int8_t x = (int8_t)a->u8[i], y = (int8_t)b->u8[i]; d->u8[i] = (uint8_t)(x < y ? x : y); } }
+            else if (ty == IR_V8I16) { for (int i = 0; i < 8; i++) { int16_t x = (int16_t)a->u16[i], y = (int16_t)b->u16[i]; d->u16[i] = (uint16_t)(x < y ? x : y); } }
+            else if (ty == IR_V2I64) { for (int i = 0; i < 2; i++) { d->i64[i] = a->i64[i] < b->i64[i] ? a->i64[i] : b->i64[i]; } }
+            else if (ty == IR_V4F32) { for (int i = 0; i < 4; i++) { d->f32[i] = a->f32[i] < b->f32[i] ? a->f32[i] : b->f32[i]; } }
+            else if (ty == IR_V2F64) { for (int i = 0; i < 2; i++) { d->f64[i] = a->f64[i] < b->f64[i] ? a->f64[i] : b->f64[i]; } }
+            else { for (int i = 0; i < 4; i++) { d->i32[i] = a->i32[i] < b->i32[i] ? a->i32[i] : b->i32[i]; } }
+            break;
+        }
+        case BC_VSMAX: {
+            const ZeusVmReg *b = &regs[ins->b];
+            if (ty == IR_V16I8) { for (int i = 0; i < 16; i++) { int8_t x = (int8_t)a->u8[i], y = (int8_t)b->u8[i]; d->u8[i] = (uint8_t)(x > y ? x : y); } }
+            else if (ty == IR_V8I16) { for (int i = 0; i < 8; i++) { int16_t x = (int16_t)a->u16[i], y = (int16_t)b->u16[i]; d->u16[i] = (uint16_t)(x > y ? x : y); } }
+            else if (ty == IR_V2I64) { for (int i = 0; i < 2; i++) { d->i64[i] = a->i64[i] > b->i64[i] ? a->i64[i] : b->i64[i]; } }
+            else if (ty == IR_V4F32) { for (int i = 0; i < 4; i++) { d->f32[i] = a->f32[i] > b->f32[i] ? a->f32[i] : b->f32[i]; } }
+            else if (ty == IR_V2F64) { for (int i = 0; i < 2; i++) { d->f64[i] = a->f64[i] > b->f64[i] ? a->f64[i] : b->f64[i]; } }
+            else { for (int i = 0; i < 4; i++) { d->i32[i] = a->i32[i] > b->i32[i] ? a->i32[i] : b->i32[i]; } }
+            break;
+        }
+        case BC_VUMIN: {
+            const ZeusVmReg *b = &regs[ins->b];
+            if (ty == IR_V16I8) { for (int i = 0; i < 16; i++) { d->u8[i] = a->u8[i] < b->u8[i] ? a->u8[i] : b->u8[i]; } }
+            else if (ty == IR_V8I16) { for (int i = 0; i < 8; i++) { d->u16[i] = a->u16[i] < b->u16[i] ? a->u16[i] : b->u16[i]; } }
+            else if (ty == IR_V2I64) { for (int i = 0; i < 2; i++) { d->u64[i] = a->u64[i] < b->u64[i] ? a->u64[i] : b->u64[i]; } }
+            else if (ty == IR_V4F32) { for (int i = 0; i < 4; i++) { d->f32[i] = a->f32[i] < b->f32[i] ? a->f32[i] : b->f32[i]; } }
+            else if (ty == IR_V2F64) { for (int i = 0; i < 2; i++) { d->f64[i] = a->f64[i] < b->f64[i] ? a->f64[i] : b->f64[i]; } }
+            else { for (int i = 0; i < 4; i++) { d->u32[i] = a->u32[i] < b->u32[i] ? a->u32[i] : b->u32[i]; } }
+            break;
+        }
+        case BC_VUMAX: {
+            const ZeusVmReg *b = &regs[ins->b];
+            if (ty == IR_V16I8) { for (int i = 0; i < 16; i++) { d->u8[i] = a->u8[i] > b->u8[i] ? a->u8[i] : b->u8[i]; } }
+            else if (ty == IR_V8I16) { for (int i = 0; i < 8; i++) { d->u16[i] = a->u16[i] > b->u16[i] ? a->u16[i] : b->u16[i]; } }
+            else if (ty == IR_V2I64) { for (int i = 0; i < 2; i++) { d->u64[i] = a->u64[i] > b->u64[i] ? a->u64[i] : b->u64[i]; } }
+            else if (ty == IR_V4F32) { for (int i = 0; i < 4; i++) { d->f32[i] = a->f32[i] > b->f32[i] ? a->f32[i] : b->f32[i]; } }
+            else if (ty == IR_V2F64) { for (int i = 0; i < 2; i++) { d->f64[i] = a->f64[i] > b->f64[i] ? a->f64[i] : b->f64[i]; } }
+            else { for (int i = 0; i < 4; i++) { d->u32[i] = a->u32[i] > b->u32[i] ? a->u32[i] : b->u32[i]; } }
+            break;
+        }
 
         case BC_VCMP: {
+            const ZeusVmReg *b = &regs[ins->b];
             ZeusIrType vty = (ZeusIrType)ins->flags;
             ZeusIrCmp cmp = (ZeusIrCmp)ins->cmp;
-            if (vty == IR_V4I32) {
+            if (vty == IR_V16I8) {
+                for (int i = 0; i < 16; i++) {
+                    int8_t sa = (int8_t)a->u8[i], sb = (int8_t)b->u8[i];
+                    uint8_t ua = a->u8[i], ub = b->u8[i];
+                    bool r = false;
+                    switch (cmp) {
+                        case IR_CMP_EQ:  r = (ua == ub); break;
+                        case IR_CMP_NE:  r = (ua != ub); break;
+                        case IR_CMP_SLT: r = (sa <  sb); break;
+                        case IR_CMP_SLE: r = (sa <= sb); break;
+                        case IR_CMP_SGT: r = (sa >  sb); break;
+                        case IR_CMP_SGE: r = (sa >= sb); break;
+                        case IR_CMP_ULT: r = (ua <  ub); break;
+                        case IR_CMP_ULE: r = (ua <= ub); break;
+                        case IR_CMP_UGT: r = (ua >  ub); break;
+                        case IR_CMP_UGE: r = (ua >= ub); break;
+                    }
+                    d->u8[i] = r ? 0xffu : 0u;
+                }
+            } else if (vty == IR_V8I16) {
+                for (int i = 0; i < 8; i++) {
+                    int16_t sa = (int16_t)a->u16[i], sb = (int16_t)b->u16[i];
+                    uint16_t ua = a->u16[i], ub = b->u16[i];
+                    bool r = false;
+                    switch (cmp) {
+                        case IR_CMP_EQ:  r = (ua == ub); break;
+                        case IR_CMP_NE:  r = (ua != ub); break;
+                        case IR_CMP_SLT: r = (sa <  sb); break;
+                        case IR_CMP_SLE: r = (sa <= sb); break;
+                        case IR_CMP_SGT: r = (sa >  sb); break;
+                        case IR_CMP_SGE: r = (sa >= sb); break;
+                        case IR_CMP_ULT: r = (ua <  ub); break;
+                        case IR_CMP_ULE: r = (ua <= ub); break;
+                        case IR_CMP_UGT: r = (ua >  ub); break;
+                        case IR_CMP_UGE: r = (ua >= ub); break;
+                    }
+                    d->u16[i] = r ? 0xffffu : 0u;
+                }
+            } else if (vty == IR_V4I32) {
                 for (int i = 0; i < 4; i++) {
                     bool r = false;
                     switch (cmp) {
@@ -685,6 +783,23 @@ static void vm_exec_simd(const ZeusBcInst *ins, ZeusVmReg *regs) {
                         case IR_CMP_UGE: r = (a->u32[i] >= b->u32[i]); break;
                     }
                     d->u32[i] = r ? UINT32_MAX : 0u;
+                }
+            } else if (vty == IR_V2I64) {
+                for (int i = 0; i < 2; i++) {
+                    bool r = false;
+                    switch (cmp) {
+                        case IR_CMP_EQ:  r = (a->i64[i] == b->i64[i]); break;
+                        case IR_CMP_NE:  r = (a->i64[i] != b->i64[i]); break;
+                        case IR_CMP_SLT: r = (a->i64[i] <  b->i64[i]); break;
+                        case IR_CMP_SLE: r = (a->i64[i] <= b->i64[i]); break;
+                        case IR_CMP_SGT: r = (a->i64[i] >  b->i64[i]); break;
+                        case IR_CMP_SGE: r = (a->i64[i] >= b->i64[i]); break;
+                        case IR_CMP_ULT: r = (a->u64[i] <  b->u64[i]); break;
+                        case IR_CMP_ULE: r = (a->u64[i] <= b->u64[i]); break;
+                        case IR_CMP_UGT: r = (a->u64[i] >  b->u64[i]); break;
+                        case IR_CMP_UGE: r = (a->u64[i] >= b->u64[i]); break;
+                    }
+                    d->u64[i] = r ? UINT64_MAX : 0u;
                 }
             } else if (vty == IR_V4F32) {
                 for (int i = 0; i < 4; i++) {
@@ -723,6 +838,10 @@ static void vm_exec_simd(const ZeusBcInst *ins, ZeusVmReg *regs) {
                 for (int i = 0; i < 16; i++) {
                     if ((a->u8[i] & 0x80u) != 0u) { m |= (1u << (uint32_t)i); }
                 }
+            } else if (vty == IR_V8I16) {
+                for (int i = 0; i < 8; i++) {
+                    if ((a->u16[i] & 0x8000u) != 0u) { m |= (1u << (uint32_t)i); }
+                }
             } else if (vty == IR_V2I64 || vty == IR_V2F64) {
                 if ((a->u64[0] >> 63) != 0u) { m |= 1u; }
                 if ((a->u64[1] >> 63) != 0u) { m |= 2u; }
@@ -735,90 +854,129 @@ static void vm_exec_simd(const ZeusBcInst *ins, ZeusVmReg *regs) {
             break;
         }
 
-        case BC_VPACK:
+        case BC_VPACK: {
+            const ZeusVmReg *b = &regs[ins->b];
             d->f64[0] = a->f64[0];
             d->f64[1] = b->f64[0];
             break;
+        }
 
         case BC_VSADDLP:
             d->i64[0] = (int64_t)a->i32[0] + (int64_t)a->i32[1];
             d->i64[1] = (int64_t)a->i32[2] + (int64_t)a->i32[3];
             break;
 
-        case BC_VSMUL_SUM:
+        case BC_VSMUL_SUM: {
+            const ZeusVmReg *b = &regs[ins->b];
             d->u64[0] = (uint64_t)((int64_t)a->i32[0] * (int64_t)b->i32[0]) +
                         (uint64_t)((int64_t)a->i32[2] * (int64_t)b->i32[2]);
             d->u64[1] = (uint64_t)((int64_t)a->i32[1] * (int64_t)b->i32[1]) +
                         (uint64_t)((int64_t)a->i32[3] * (int64_t)b->i32[3]);
             break;
+        }
 
         case BC_VREDUCE_ADD: {
             ZeusIrType vty = (ZeusIrType)ins->flags;
-            if (vty == IR_V2I64) { d->u64[0] = a->u64[0] + a->u64[1]; }
+            if (vty == IR_V16I8) {
+                uint8_t acc = 0u;
+                for (int i = 0; i < 16; i++) { acc = (uint8_t)(acc + a->u8[i]); }
+                d->u64[0] = acc;
+            } else if (vty == IR_V8I16) {
+                uint16_t acc = 0u;
+                for (int i = 0; i < 8; i++) { acc = (uint16_t)(acc + a->u16[i]); }
+                d->u64[0] = acc;
+            } else if (vty == IR_V2I64) { d->u64[0] = a->u64[0] + a->u64[1]; }
             else if (vty == IR_V4I32) { d->u64[0] = (uint32_t)(a->u32[0] + a->u32[1] + a->u32[2] + a->u32[3]); }
             else if (vty == IR_V4F32) { d->f32[0] = (a->f32[0] + a->f32[1]) + (a->f32[2] + a->f32[3]); }
             else if (vty == IR_V2F64) { d->f64[0] = a->f64[0] + a->f64[1]; }
             break;
         }
-        case BC_VREDUCE_AND: d->u64[0] = (uint32_t)(a->u32[0] & a->u32[1] & a->u32[2] & a->u32[3]); break;
-        case BC_VREDUCE_OR:  d->u64[0] = (uint32_t)(a->u32[0] | a->u32[1] | a->u32[2] | a->u32[3]); break;
-        case BC_VREDUCE_XOR: d->u64[0] = (uint32_t)(a->u32[0] ^ a->u32[1] ^ a->u32[2] ^ a->u32[3]); break;
+        case BC_VREDUCE_AND: {
+            ZeusIrType vty = (ZeusIrType)ins->flags;
+            if (vty == IR_V16I8) { uint8_t acc = a->u8[0]; for (int i = 1; i < 16; i++) { acc &= a->u8[i]; } d->u64[0] = acc; }
+            else if (vty == IR_V8I16) { uint16_t acc = a->u16[0]; for (int i = 1; i < 8; i++) { acc &= a->u16[i]; } d->u64[0] = acc; }
+            else if (vty == IR_V2I64) { d->u64[0] = a->u64[0] & a->u64[1]; }
+            else { d->u64[0] = (uint32_t)(a->u32[0] & a->u32[1] & a->u32[2] & a->u32[3]); }
+            break;
+        }
+        case BC_VREDUCE_OR: {
+            ZeusIrType vty = (ZeusIrType)ins->flags;
+            if (vty == IR_V16I8) { uint8_t acc = a->u8[0]; for (int i = 1; i < 16; i++) { acc |= a->u8[i]; } d->u64[0] = acc; }
+            else if (vty == IR_V8I16) { uint16_t acc = a->u16[0]; for (int i = 1; i < 8; i++) { acc |= a->u16[i]; } d->u64[0] = acc; }
+            else if (vty == IR_V2I64) { d->u64[0] = a->u64[0] | a->u64[1]; }
+            else { d->u64[0] = (uint32_t)(a->u32[0] | a->u32[1] | a->u32[2] | a->u32[3]); }
+            break;
+        }
+        case BC_VREDUCE_XOR: {
+            ZeusIrType vty = (ZeusIrType)ins->flags;
+            if (vty == IR_V16I8) { uint8_t acc = a->u8[0]; for (int i = 1; i < 16; i++) { acc ^= a->u8[i]; } d->u64[0] = acc; }
+            else if (vty == IR_V8I16) { uint16_t acc = a->u16[0]; for (int i = 1; i < 8; i++) { acc ^= a->u16[i]; } d->u64[0] = acc; }
+            else if (vty == IR_V2I64) { d->u64[0] = a->u64[0] ^ a->u64[1]; }
+            else { d->u64[0] = (uint32_t)(a->u32[0] ^ a->u32[1] ^ a->u32[2] ^ a->u32[3]); }
+            break;
+        }
         case BC_VREDUCE_SMIN: {
-            int32_t m = a->i32[0];
-            for (int i = 1; i < 4; i++) { if (a->i32[i] < m) { m = a->i32[i]; } }
-            d->u64[0] = (uint32_t)m;
+            ZeusIrType vty = (ZeusIrType)ins->flags;
+            if (vty == IR_V16I8) { int8_t m = (int8_t)a->u8[0]; for (int i = 1; i < 16; i++) { if ((int8_t)a->u8[i] < m) { m = (int8_t)a->u8[i]; } } d->u64[0] = (uint8_t)m; }
+            else if (vty == IR_V8I16) { int16_t m = (int16_t)a->u16[0]; for (int i = 1; i < 8; i++) { if ((int16_t)a->u16[i] < m) { m = (int16_t)a->u16[i]; } } d->u64[0] = (uint16_t)m; }
+            else if (vty == IR_V2I64) { d->i64[0] = a->i64[0] < a->i64[1] ? a->i64[0] : a->i64[1]; }
+            else if (vty == IR_V4F32) { float m = a->f32[0]; for (int i = 1; i < 4; i++) { if (a->f32[i] < m) { m = a->f32[i]; } } d->f32[0] = m; }
+            else if (vty == IR_V2F64) { d->f64[0] = a->f64[0] < a->f64[1] ? a->f64[0] : a->f64[1]; }
+            else { int32_t m = a->i32[0]; for (int i = 1; i < 4; i++) { if (a->i32[i] < m) { m = a->i32[i]; } } d->u64[0] = (uint32_t)m; }
             break;
         }
         case BC_VREDUCE_SMAX: {
-            int32_t m = a->i32[0];
-            for (int i = 1; i < 4; i++) { if (a->i32[i] > m) { m = a->i32[i]; } }
-            d->u64[0] = (uint32_t)m;
+            ZeusIrType vty = (ZeusIrType)ins->flags;
+            if (vty == IR_V16I8) { int8_t m = (int8_t)a->u8[0]; for (int i = 1; i < 16; i++) { if ((int8_t)a->u8[i] > m) { m = (int8_t)a->u8[i]; } } d->u64[0] = (uint8_t)m; }
+            else if (vty == IR_V8I16) { int16_t m = (int16_t)a->u16[0]; for (int i = 1; i < 8; i++) { if ((int16_t)a->u16[i] > m) { m = (int16_t)a->u16[i]; } } d->u64[0] = (uint16_t)m; }
+            else if (vty == IR_V2I64) { d->i64[0] = a->i64[0] > a->i64[1] ? a->i64[0] : a->i64[1]; }
+            else if (vty == IR_V4F32) { float m = a->f32[0]; for (int i = 1; i < 4; i++) { if (a->f32[i] > m) { m = a->f32[i]; } } d->f32[0] = m; }
+            else if (vty == IR_V2F64) { d->f64[0] = a->f64[0] > a->f64[1] ? a->f64[0] : a->f64[1]; }
+            else { int32_t m = a->i32[0]; for (int i = 1; i < 4; i++) { if (a->i32[i] > m) { m = a->i32[i]; } } d->u64[0] = (uint32_t)m; }
             break;
         }
         case BC_VREDUCE_UMIN: {
-            uint32_t m = a->u32[0];
-            for (int i = 1; i < 4; i++) { if (a->u32[i] < m) { m = a->u32[i]; } }
-            d->u64[0] = m;
+            ZeusIrType vty = (ZeusIrType)ins->flags;
+            if (vty == IR_V16I8) { uint8_t m = a->u8[0]; for (int i = 1; i < 16; i++) { if (a->u8[i] < m) { m = a->u8[i]; } } d->u64[0] = m; }
+            else if (vty == IR_V8I16) { uint16_t m = a->u16[0]; for (int i = 1; i < 8; i++) { if (a->u16[i] < m) { m = a->u16[i]; } } d->u64[0] = m; }
+            else if (vty == IR_V2I64) { d->u64[0] = a->u64[0] < a->u64[1] ? a->u64[0] : a->u64[1]; }
+            else if (vty == IR_V4F32) { float m = a->f32[0]; for (int i = 1; i < 4; i++) { if (a->f32[i] < m) { m = a->f32[i]; } } d->f32[0] = m; }
+            else if (vty == IR_V2F64) { d->f64[0] = a->f64[0] < a->f64[1] ? a->f64[0] : a->f64[1]; }
+            else { uint32_t m = a->u32[0]; for (int i = 1; i < 4; i++) { if (a->u32[i] < m) { m = a->u32[i]; } } d->u64[0] = m; }
             break;
         }
         case BC_VREDUCE_UMAX: {
             ZeusIrType vty = (ZeusIrType)ins->flags;
-            if (vty == IR_V16I8) {
-                uint8_t m = a->u8[0];
-                for (int i = 1; i < 16; i++) { if (a->u8[i] > m) { m = a->u8[i]; } }
-                d->u64[0] = m;
-            } else {
-                uint32_t m = a->u32[0];
-                for (int i = 1; i < 4; i++) { if (a->u32[i] > m) { m = a->u32[i]; } }
-                d->u64[0] = m;
-            }
+            if (vty == IR_V16I8) { uint8_t m = a->u8[0]; for (int i = 1; i < 16; i++) { if (a->u8[i] > m) { m = a->u8[i]; } } d->u64[0] = m; }
+            else if (vty == IR_V8I16) { uint16_t m = a->u16[0]; for (int i = 1; i < 8; i++) { if (a->u16[i] > m) { m = a->u16[i]; } } d->u64[0] = m; }
+            else if (vty == IR_V2I64) { d->u64[0] = a->u64[0] > a->u64[1] ? a->u64[0] : a->u64[1]; }
+            else if (vty == IR_V4F32) { float m = a->f32[0]; for (int i = 1; i < 4; i++) { if (a->f32[i] > m) { m = a->f32[i]; } } d->f32[0] = m; }
+            else if (vty == IR_V2F64) { d->f64[0] = a->f64[0] > a->f64[1] ? a->f64[0] : a->f64[1]; }
+            else { uint32_t m = a->u32[0]; for (int i = 1; i < 4; i++) { if (a->u32[i] > m) { m = a->u32[i]; } } d->u64[0] = m; }
             break;
         }
         case BC_VBITCAST:
             *d = *a;
             break;
         case BC_VSHUFFLE: {
-            ZeusVmReg tmp;
-            memset(&tmp, 0, sizeof(tmp));
+            const ZeusVmReg *b = &regs[ins->b];
             for (int i = 0; i < 16; i++) {
                 uint8_t idx = b->u8[i];
                 if (ins->cmp == 1u) {
-                    tmp.u8[i] = (idx & 0x80u) != 0u ? 0u : a->u8[idx & 15u];
+                    d->u8[i] = (idx & 0x80u) != 0u ? 0u : a->u8[idx & 15u];
                 } else {
-                    tmp.u8[i] = idx < 16u ? a->u8[idx] : 0u;
+                    d->u8[i] = idx < 16u ? a->u8[idx] : 0u;
                 }
             }
-            *d = tmp;
             break;
         }
         case BC_VEXT: {
-            ZeusVmReg tmp;
+            const ZeusVmReg *b = &regs[ins->b];
             uint32_t sh = (uint32_t)ins->flags & 15u;
             for (uint32_t i = 0u; i < 16u; i++) {
                 uint32_t idx = i + sh;
-                tmp.u8[i] = idx < 16u ? a->u8[idx] : b->u8[idx - 16u];
+                d->u8[i] = idx < 16u ? a->u8[idx] : b->u8[idx - 16u];
             }
-            *d = tmp;
             break;
         }
         case BC_VSHIFT: {
@@ -856,6 +1014,7 @@ static void vm_exec_simd(const ZeusBcInst *ins, ZeusVmReg *regs) {
             break;
         }
         case BC_CRC32: {
+            const ZeusVmReg *b = &regs[ins->b];
             uint32_t crc = (uint32_t)a->u64[0];
             uint64_t val = b->u64[0];
             uint32_t sub = ins->cmp;
@@ -871,6 +1030,7 @@ static void vm_exec_simd(const ZeusBcInst *ins, ZeusVmReg *regs) {
         }
         default: break;
     }
+    regs[ins->dst] = out;
 }
 
 static ZeusInterpDebugAction vm_fire_debug_hook(ZeusInterpModule *im, ZeusInterpDebugEvent ev,
@@ -1935,9 +2095,11 @@ _Static_assert(sizeof(ZeusThreadedInst) == 32u, "ZeusThreadedInst must be 32 byt
                     }
                     size_t avail = (size_t)((uintptr_t)va_end - (uintptr_t)vp);
                     if (is_byval) {
-                        size_t step = ((size_t)sz + 7u) & ~(size_t)7u;
+                        if ((size_t)sz > avail) { goto mem_trap; }
+                        size_t step = 0u;
+                        if (!zeus_align_up_size((size_t)sz, 8u, &step)) { goto mem_trap; }
                         if (step == 0u) { step = 8u; }
-                        if (step > avail || (size_t)sz > avail) { goto mem_trap; }
+                        if (step > avail) { goto mem_trap; }
                         uintptr_t pval = (uintptr_t)vp;
                         regs[ins->dst].ptr = (void *)pval;
                         vp += step;
@@ -2404,9 +2566,17 @@ _Static_assert(sizeof(ZeusThreadedInst) == 32u, "ZeusThreadedInst must be 32 byt
                                     uint32_t asz = cs->arg_abis[ai].size;
                                     uint32_t aal = cs->arg_abis[ai].align;
                                     if (aal >= 16u) { va_cur = (va_cur + 15u) & ~(size_t)15u; }
-                                    size_t step = ((size_t)asz + 7u) & ~(size_t)7u;
+                                    size_t step = 0u;
+                                    if (!zeus_align_up_size((size_t)asz, 8u, &step)) {
+                                        if (cargs != cargs_stack) { free(cargs); }
+                                        im->reg_top = saved_reg;
+                                        im->va_top = saved_va;
+                                        im->va_span_count = saved_va_spans;
+                                        status = ZEUS_ERR_LIMIT;
+                                        goto done;
+                                    }
                                     if (step == 0u) { step = 8u; }
-                                    if (va_cur + step > im->va_cap) {
+                                    if (va_cur > im->va_cap || step > im->va_cap - va_cur) {
                                         if (cargs != cargs_stack) { free(cargs); }
                                         im->reg_top = saved_reg;
                                         im->va_top = saved_va;

@@ -336,6 +336,7 @@ static bool valid_scalar_ir_type(uint8_t ty) {
 static bool valid_abi_type(const ZeusAbiType *abi) {
     if (abi->kind > (uint8_t)ABI_X87_F80) { return false; }
     if (!valid_ir_type(abi->scalar_ty)) { return false; }
+    if (abi->size > (64u * 1024u * 1024u)) { return false; }
     if (abi->kind == (uint8_t)ABI_STRUCT_HFA && abi->hfa_count > 4u) { return false; }
     return true;
 }

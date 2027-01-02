@@ -1907,6 +1907,7 @@ static void dbm_apply_cond(DbmMatrix *m, const DbmEnv *env, const ZeusExpr *cond
                     for (uint32_t vi = 1u; vi < env->nv; vi++) {
                         if (env->vars[vi].kind == DBMV_PTR_LEN &&
                             env->vars[vi].sym_op == 1u &&
+                            dbm_sym_get(m, vi) &&
                             env->vars[vi].sym_a_dv == da.var &&
                             env->vars[vi].sym_b_dv == db.var) {
                             LinTerm plt = {true, vi, 0};
@@ -1918,6 +1919,7 @@ static void dbm_apply_cond(DbmMatrix *m, const DbmEnv *env, const ZeusExpr *cond
                     for (uint32_t vi = 1u; vi < env->nv; vi++) {
                         if (env->vars[vi].kind == DBMV_PTR_LEN &&
                             env->vars[vi].sym_op == 1u &&
+                            dbm_sym_get(m, vi) &&
                             env->vars[vi].sym_a_dv == da.var &&
                             env->vars[vi].sym_b_dv == db.var) {
                             LinTerm plt = {true, vi, 0};
@@ -1937,6 +1939,7 @@ static void dbm_apply_cond(DbmMatrix *m, const DbmEnv *env, const ZeusExpr *cond
                             for (uint32_t vi = 1u; vi < env->nv; vi++) {
                                 if (env->vars[vi].kind == DBMV_PTR_LEN &&
                                     env->vars[vi].sym_op == 2u &&
+                                    dbm_sym_get(m, vi) &&
                                     ((env->vars[vi].sym_a_dv == sa.var && env->vars[vi].sym_b_dv == sb.var) ||
                                      (env->vars[vi].sym_a_dv == sb.var && env->vars[vi].sym_b_dv == sa.var))) {
                                     LinTerm plt = {true, vi, 0};
@@ -2344,29 +2347,82 @@ static PtrBoundsInfo get_ptr_bounds_info(const DbmEnv *env, const DbmMatrix *m,
         return info;
     }
 
+    /* _Take(lv) preserves the bounds of lv */
+    if (e->kind == EXPR_SAFEC_TAKE && e->safec_take.lval != NULL) {
+        return get_ptr_bounds_info(env, m, e->safec_take.lval);
+    }
+
+    /* Call returning malloc/calloc byte buffer or __single pointer */
+    if (e->kind == EXPR_CALL && e->type != NULL && e->type->kind == TY_PTR) {
+        const ZeusFunc *cf = (e->call.callee != NULL && e->call.callee->kind == EXPR_FUNC_REF)
+                                ? e->call.callee->func_ref : NULL;
+        if (cf != NULL && cf->name.ptr != NULL) {
+            if (strcmp(cf->name.ptr, "malloc") == 0 && e->call.arg_count == 1u) {
+                int64_t sz = 0;
+                if (dbm_eval_const_int(e->call.args[0], 0u, &sz) &&
+                    sz >= 0 && sz <= SC_DBM_MAX_CONST) {
+                    info.valid = true;
+                    info.offset = (LinTerm){true, 0u, 0};
+                    info.len = (LinTerm){true, 0u, sz};
+                    return info;
+                }
+            } else if (strcmp(cf->name.ptr, "calloc") == 0 && e->call.arg_count == 2u) {
+                int64_t n = 0;
+                int64_t sz = 0;
+                uint64_t tot = 0u;
+                if (dbm_eval_const_int(e->call.args[0], 0u, &n) &&
+                    dbm_eval_const_int(e->call.args[1], 0u, &sz) &&
+                    n >= 0 && sz >= 0 &&
+                    zeus_mul_u64((uint64_t)n, (uint64_t)sz, &tot) &&
+                    tot <= (uint64_t)SC_DBM_MAX_CONST) {
+                    info.valid = true;
+                    info.offset = (LinTerm){true, 0u, 0};
+                    info.len = (LinTerm){true, 0u, (int64_t)tot};
+                    return info;
+                }
+            }
+        }
+        const ZeusSafeCTypeMeta *rm = e->type->safec;
+        if (e->type->base != NULL && e->type->base->kind != TY_VOID &&
+            (rm == NULL || rm->bounds_kind == SC_BND_DEFAULT ||
+             rm->bounds_kind == SC_BND_SINGLE) &&
+            !sc_type_is_null_terminated(e->type)) {
+            info.valid = true;
+            info.is_single = true;
+            info.offset = (LinTerm){true, 0u, 0};
+            info.len = (LinTerm){true, 0u, 1};
+            return info;
+        }
+        return info;
+    }
+
     /* Pointer cast: rescale element offset and length when element sizes differ */
     if (e->kind == EXPR_CAST && e->cast.operand != NULL &&
         e->type != NULL && e->type->kind == TY_PTR &&
         e->cast.operand->type != NULL && e->cast.operand->type->kind == TY_PTR) {
         const ZeusType *sb = e->cast.operand->type->base;
         const ZeusType *db = e->type->base;
-        if (sb == NULL || db == NULL || sb->size == 0u || db->size == 0u) {
+        uint64_t s_sz = (sb != NULL && sb->kind == TY_VOID) ? 1u
+                        : (sb != NULL ? sb->size : 0u);
+        uint64_t d_sz = (db != NULL && db->kind == TY_VOID) ? 1u
+                        : (db != NULL ? db->size : 0u);
+        if (s_sz == 0u || d_sz == 0u) {
             return info;
         }
         PtrBoundsInfo bi = get_ptr_bounds_info(env, m, e->cast.operand);
         if (!bi.valid) { return info; }
-        if (sb->size == db->size) {
+        if (s_sz == d_sz) {
             return bi;
         }
         if (bi.offset.var == 0u && bi.len.var == 0u &&
             bi.offset.c >= 0 && bi.len.c >= 0) {
             uint64_t byte_off = 0u;
             uint64_t byte_len = 0u;
-            if (zeus_mul_u64((uint64_t)bi.offset.c, sb->size, &byte_off) &&
-                zeus_mul_u64((uint64_t)bi.len.c, sb->size, &byte_len) &&
-                (byte_off % db->size) == 0u) {
-                uint64_t new_off = byte_off / db->size;
-                uint64_t new_len = byte_len / db->size;
+            if (zeus_mul_u64((uint64_t)bi.offset.c, s_sz, &byte_off) &&
+                zeus_mul_u64((uint64_t)bi.len.c, s_sz, &byte_len) &&
+                (byte_off % d_sz) == 0u) {
+                uint64_t new_off = byte_off / d_sz;
+                uint64_t new_len = byte_len / d_sz;
                 if (new_off <= (uint64_t)SC_DBM_MAX_CONST &&
                     new_len <= (uint64_t)SC_DBM_MAX_CONST) {
                     info.valid = true;
@@ -3115,8 +3171,16 @@ static void dbm_transfer_expr(DbmEnv *env, DbmMatrix *m, const ZeusExpr *e, bool
             if (e->member.is_arrow) {
                 dbm_transfer_expr(env, m, e->member.base, false);
                 if (env->emit_diags) {
-                    if (dbm_prove_deref(m, env, e->member.base)) {
+                    if (dbm_is_definitely_oob(m, env, e->member.base)) {
+                        (void)sc_error(env->sc, 31u, e->loc, false,
+                                       "memory access is provably out of bounds (e.g. non-zero index on __single or index >= length)",
+                                       "keep pointer index strictly within [0, length) or annotate buffer with __counted_by(n)");
+                    } else if (dbm_prove_deref(m, env, e->member.base)) {
                         ((ZeusExpr *)(uintptr_t)e)->safec_flags |= SC_EXPR_BOUNDS_PROVEN;
+                    } else if (env->require_proven) {
+                        (void)sc_error(env->sc, 31u, e->loc, false,
+                                       "cannot statically prove memory access is within bounds (__bounds_proven)",
+                                       "add a bounds guard (e.g. 'if (i >= 0 && i < n)') or a _Pre() precondition");
                     } else if (env->sc->in_unsafe) {
                         sc_mark_unsafe_used(env->sc, env->sc->active_unsafe_id);
                     }

@@ -287,6 +287,7 @@ ZeusVmProgram *zeus_vm_program_from_module(const ZeusInterpModule *src, ZeusStat
     if (src->rodata_span_count > 0u && src->rodata_spans != NULL) {
         dst->rodata_spans = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, ZeusInterpRodataSpan,
                                                    src->rodata_span_count);
+        if (dst->rodata_spans == NULL) { goto oom; }
         memcpy(dst->rodata_spans, src->rodata_spans,
                sizeof(ZeusInterpRodataSpan) * src->rodata_span_count);
         dst->rodata_span_count = src->rodata_span_count;
@@ -295,11 +296,13 @@ ZeusVmProgram *zeus_vm_program_from_module(const ZeusInterpModule *src, ZeusStat
     if (src->data_reloc_count > 0u && src->data_relocs != NULL) {
         dst->data_relocs = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, ZeusInterpDataReloc,
                                                   src->data_reloc_count);
+        if (dst->data_relocs == NULL) { goto oom; }
         for (uint32_t i = 0u; i < src->data_reloc_count; i++) {
             dst->data_relocs[i] = src->data_relocs[i];
             if (src->data_relocs[i].ref.sym_name != NULL) {
                 dst->data_relocs[i].ref.sym_name =
                     zeus_arena_strdup(&dst->arena, src->data_relocs[i].ref.sym_name);
+                if (dst->data_relocs[i].ref.sym_name == NULL) { goto oom; }
             }
         }
         dst->data_reloc_count = src->data_reloc_count;
@@ -314,12 +317,16 @@ ZeusVmProgram *zeus_vm_program_from_module(const ZeusInterpModule *src, ZeusStat
             dst->syms[i] = src->syms[i];
             if (src->syms[i].name != NULL) {
                 dst->syms[i].name = zeus_arena_strdup(&dst->arena, src->syms[i].name);
+                if (dst->syms[i].name == NULL) { goto oom; }
             }
             dst->syms[i].addr = vm_rebase_sym_addr(src, dst, &src->syms[i]);
         }
     }
 
-    dst->funcs = ZEUS_ARENA_NEW_ARRAY(&dst->arena, ZeusInterpFunc, src->func_count);
+    if (src->func_count > 0u) {
+        dst->funcs = ZEUS_ARENA_NEW_ARRAY(&dst->arena, ZeusInterpFunc, src->func_count);
+        if (dst->funcs == NULL) { goto oom; }
+    }
     for (uint32_t fi = 0u; fi < src->func_count; fi++) {
         const ZeusInterpFunc *sf = &src->funcs[fi];
         ZeusInterpFunc *df = &dst->funcs[fi];
@@ -329,43 +336,57 @@ ZeusVmProgram *zeus_vm_program_from_module(const ZeusInterpModule *src, ZeusStat
         df->dbg_var_count = 0u;
         if (sf->name != NULL) {
             df->name = zeus_arena_strdup(&dst->arena, sf->name);
+            if (df->name == NULL) { goto oom; }
         }
         if (sf->src_file != NULL) {
             df->src_file = zeus_arena_strdup(&dst->arena, sf->src_file);
+            if (df->src_file == NULL) { goto oom; }
         }
         if (sf->param_count > 0u) {
             if (sf->param_types != NULL) {
                 df->param_types = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, ZeusIrType, sf->param_count);
+                if (df->param_types == NULL) { goto oom; }
                 memcpy(df->param_types, sf->param_types, sizeof(ZeusIrType) * sf->param_count);
             }
             if (sf->param_abis != NULL) {
                 df->param_abis = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, ZeusAbiType, sf->param_count);
+                if (df->param_abis == NULL) { goto oom; }
                 memcpy(df->param_abis, sf->param_abis, sizeof(ZeusAbiType) * sf->param_count);
             }
         }
         if (sf->code_count > 0u && sf->code != NULL) {
             df->code = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, ZeusBcInst, sf->code_count);
+            if (df->code == NULL) { goto oom; }
             memcpy(df->code, sf->code, sizeof(ZeusBcInst) * sf->code_count);
         }
         if (sf->code_lines != NULL && sf->code_count > 0u) {
             df->code_lines = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, uint32_t, sf->code_count);
+            if (df->code_lines == NULL) { goto oom; }
             memcpy(df->code_lines, sf->code_lines, sizeof(uint32_t) * sf->code_count);
         }
         if (sf->const_u64_count > 0u && sf->const_u64 != NULL) {
             df->const_u64 = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, uint64_t, sf->const_u64_count);
+            if (df->const_u64 == NULL) { goto oom; }
             memcpy(df->const_u64, sf->const_u64, sizeof(uint64_t) * sf->const_u64_count);
         }
         if (sf->ptr_pool_count > 0u && sf->ptr_refs != NULL) {
             df->ptr_refs = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, ZeusInterpPtrRef, sf->ptr_pool_count);
             df->ptr_pool = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, void *, sf->ptr_pool_count);
+            if (df->ptr_refs == NULL || df->ptr_pool == NULL) { goto oom; }
             for (uint32_t k = 0u; k < sf->ptr_pool_count; k++) {
                 df->ptr_refs[k] = sf->ptr_refs[k];
                 if (sf->ptr_refs[k].sym_name != NULL) {
                     df->ptr_refs[k].sym_name =
                         zeus_arena_strdup(&dst->arena, sf->ptr_refs[k].sym_name);
+                    if (df->ptr_refs[k].sym_name == NULL) { goto oom; }
                 }
                 void *base = vm_resolve_ptr_ref(dst, &df->ptr_refs[k]);
-                df->ptr_pool[k] = (void *)((uintptr_t)base + (uintptr_t)df->ptr_refs[k].addend);
+                if (base == NULL && df->ptr_refs[k].kind == ZEUS_PTR_EXT &&
+                    sf->ptr_pool != NULL) {
+                    df->ptr_pool[k] = sf->ptr_pool[k];
+                } else {
+                    df->ptr_pool[k] = (void *)((uintptr_t)base + (uintptr_t)df->ptr_refs[k].addend);
+                }
             }
         } else {
             df->ptr_refs = NULL;
@@ -373,14 +394,17 @@ ZeusVmProgram *zeus_vm_program_from_module(const ZeusInterpModule *src, ZeusStat
         }
         if (sf->aux_u32_count > 0u && sf->aux_u32 != NULL) {
             df->aux_u32 = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, uint32_t, sf->aux_u32_count);
+            if (df->aux_u32 == NULL) { goto oom; }
             memcpy(df->aux_u32, sf->aux_u32, sizeof(uint32_t) * sf->aux_u32_count);
         }
         if (sf->call_args_count > 0u && sf->call_args != NULL) {
             df->call_args = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, uint32_t, sf->call_args_count);
+            if (df->call_args == NULL) { goto oom; }
             memcpy(df->call_args, sf->call_args, sizeof(uint32_t) * sf->call_args_count);
         }
         if (sf->call_count > 0u && sf->calls != NULL) {
             df->calls = ZEUS_ARENA_ALLOC_ARRAY(&dst->arena, ZeusBcCallSite, sf->call_count);
+            if (df->calls == NULL) { goto oom; }
             for (uint32_t ci = 0u; ci < sf->call_count; ci++) {
                 df->calls[ci] = sf->calls[ci];
                 if (sf->calls[ci].sym_name != NULL) {
@@ -702,8 +726,13 @@ ZeusStatus zeus_vm_instance_reset(ZeusVmInstance *inst) {
     if (im->frame_top > 0u || im->active_coro != NULL || zeus_interp_vm_has_active_coro(im)) {
         return ZEUS_ERR_INVALID_ARG;
     }
+    for (const ZeusInterpCoro *c = im->coros_head; c != NULL; c = c->next) {
+        if (c->state == ZEUS_CORO_READY) {
+            return ZEUS_ERR_INVALID_ARG;
+        }
+    }
 
-    /* Free guest heap allocations & close guest FILE* handles */
+    /* Free guest heap allocations, retained snapshot rodata, & close guest FILE* handles */
     if (im->guest_allocs != NULL) {
         for (size_t i = 0u; i < im->guest_alloc_count; i++) {
             free(im->guest_allocs[i].ptr);
@@ -711,6 +740,12 @@ ZeusStatus zeus_vm_instance_reset(ZeusVmInstance *inst) {
         im->guest_alloc_count = 0u;
     }
     im->guest_heap_used = 0u;
+    if (im->retained_rodata != NULL) {
+        for (size_t i = 0u; i < im->retained_rodata_count; i++) {
+            free(im->retained_rodata[i].ptr);
+        }
+        im->retained_rodata_count = 0u;
+    }
     if (im->guest_files != NULL) {
         for (size_t i = 0u; i < im->guest_file_count; i++) {
             if (im->guest_files[i] != NULL) { (void)fclose(im->guest_files[i]); }

@@ -146,7 +146,7 @@ static bool ar_extract_macho64(const uint8_t *buf, size_t len, uint32_t midx, Ar
 
 /* Extract defined external symbols from ELF64 relocatable object */
 static bool ar_extract_elf64(const uint8_t *buf, size_t len, uint32_t midx, ArSymVec *syms) {
-    if (len < 64u || memcmp(buf, "\x7f""ELF", 4u) != 0 || buf[4] != 2u) { return true; }
+    if (len < 64u || memcmp(buf, "\x7f""ELF", 4u) != 0 || buf[4] != 2u || buf[5] != 1u) { return true; }
     uint64_t shoff = ar_rd64(buf + 40u);
     uint16_t shentsize = ar_rd16(buf + 58u);
     uint16_t shnum = ar_rd16(buf + 60u);
@@ -239,8 +239,8 @@ static bool ar_extract_coff64(const uint8_t *buf, size_t len, uint32_t midx, ArS
 static bool ar_push_hdr(ZeusBuf *out, const char *name_field, size_t payload_size) {
     if ((uint64_t)payload_size > 9999999999ULL) { return false; }
     char tmp[96];
-    int n = snprintf(tmp, sizeof(tmp), "%-16.16s%-12u%-6u%-6u%-8o%-10u`\n",
-                     name_field, 0u, 0u, 0u, 0100644u, (unsigned)payload_size);
+    int n = snprintf(tmp, sizeof(tmp), "%-16.16s%-12u%-6u%-6u%-8o%-10llu`\n",
+                     name_field, 0u, 0u, 0u, 0100644u, (unsigned long long)payload_size);
     if (n != 60) { return false; }
     return zeus_buf_push_bytes(out, tmp, 60u);
 }
@@ -574,7 +574,8 @@ static bool ar_parse_existing(const uint8_t *buf, size_t len, bool *out_is_thin,
         sz_str[10] = '\0';
         size_t msz = (size_t)strtoull(sz_str, NULL, 10);
         size_t data_off = pos + 60u;
-        bool is_gnu_symtab = (hdr[0] == '/' && hdr[1] == ' ');
+        bool is_gnu_symtab = (hdr[0] == '/' && hdr[1] == ' ') ||
+                             (memcmp(hdr, "/SYM64/", 7u) == 0 && (hdr[7] == ' ' || hdr[7] == '\0'));
         bool is_gnu_long = (hdr[0] == '/' && hdr[1] == '/');
         bool is_bsd_symtab = (memcmp(hdr, "__.SYMDEF", 9u) == 0);
 
@@ -723,9 +724,12 @@ bool zeus_ar_ranlib(const char *ar_path, ZeusDiagList *diags) {
         /* Resolve thin member paths relative to archive directory and recreate */
         const char **mpaths = (cnt > 0u) ? (const char **)calloc(cnt, sizeof(const char *)) : NULL;
         char **owned = (cnt > 0u) ? (char **)calloc(cnt, sizeof(char *)) : NULL;
+        if (cnt > 0u && (mpaths == NULL || owned == NULL)) {
+            ok = false;
+        }
         const char *sl = strrchr(ar_path, '/');
         size_t dir_len = sl != NULL ? (size_t)(sl - ar_path) + 1u : 0u;
-        for (size_t i = 0u; i < cnt; i++) {
+        for (size_t i = 0u; ok && i < cnt; i++) {
             if (dir_len > 0u && parsed[i].name[0] != '/') {
                 size_t pl = dir_len + strlen(parsed[i].name) + 1u;
                 owned[i] = (char *)malloc(pl);
@@ -771,6 +775,10 @@ bool zeus_ar_ranlib(const char *ar_path, ZeusDiagList *diags) {
     size_t *file_offs = (cnt > 0u) ? (size_t *)calloc(cnt, sizeof(size_t)) : NULL;
     ZeusArStyle style = ZEUS_AR_AUTO;
     ok = false;
+    if (cnt > 0u && (gnu_offs == NULL || bsd_pads == NULL || file_offs == NULL)) {
+        ar_err(diags, "ranlib: out of memory");
+        goto rl_cleanup;
+    }
 
     for (size_t i = 0u; i < cnt; i++) {
         if (style == ZEUS_AR_AUTO && parsed[i].len >= 4u) {
@@ -831,7 +839,7 @@ bool zeus_ar_ranlib(const char *ar_path, ZeusDiagList *diags) {
             for (uint32_t s = 0u; s < syms.count; s++) {
                 bsd_strtab_sz += strlen(syms.data[s].name) + 1u;
             }
-            bsd_strtab_sz = (bsd_strtab_sz + 3u) & ~((size_t)3u);
+            bsd_strtab_sz = (bsd_strtab_sz + 7u) & ~((size_t)7u);
             symtab_payload = bsd_symname_len + 4u + (size_t)syms.count * 8u + 4u + bsd_strtab_sz;
         }
         cur_off += 60u + symtab_payload + (symtab_payload & 1u);

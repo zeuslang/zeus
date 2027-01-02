@@ -463,6 +463,29 @@ bool zeus_x64_block_is_frameless_safe(const X64FnGen *g, uint32_t bb,
             op == IR_TLS_ADDR) {
             return false;
         }
+        /* Reject implicit fixed-register / scratch clobbers of deferred incoming arg regs */
+        if ((def_gp_mask & (1u << X64_RDX)) != 0u &&
+            (op == IR_SDIV || op == IR_UDIV || op == IR_SREM || op == IR_UREM ||
+             op == IR_UMULH || op == IR_SMULH)) {
+            return false;
+        }
+        if ((def_gp_mask & (1u << X64_RCX)) != 0u &&
+            (op == IR_SHL || op == IR_LSHR || op == IR_ASHR || op == IR_ROTR) &&
+            (ins->b >= fn->inst_count || fn->insts[ins->b].op != IR_CONST_I)) {
+            return false;
+        }
+        if ((def_fp_mask & ((1u << X64_XMM0) | (1u << X64_XMM1))) != 0u &&
+            (zeus_ir_type_is_float((ZeusIrType)ins->type) ||
+             zeus_ir_type_is_vec((ZeusIrType)ins->type) ||
+             op == IR_FCMP || op == IR_VSTORE || op == IR_FPTOSI || op == IR_FPTOUI ||
+             (ins->a < fn->inst_count &&
+              (zeus_ir_type_is_float((ZeusIrType)fn->insts[ins->a].type) ||
+               zeus_ir_type_is_vec((ZeusIrType)fn->insts[ins->a].type))) ||
+             (ins->b < fn->inst_count &&
+              (zeus_ir_type_is_float((ZeusIrType)fn->insts[ins->b].type) ||
+               zeus_ir_type_is_vec((ZeusIrType)fn->insts[ins->b].type))))) {
+            return false;
+        }
         /* Check destination does not touch stack or callee-saved or deferred incoming arg regs */
         if (ins->type != IR_VOID && g->skip_inst[cur] != 1u) {
             bool is_fp = zeus_ir_type_is_float((ZeusIrType)ins->type) ||

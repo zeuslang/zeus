@@ -160,6 +160,8 @@
 #define WASM_OP_F32_SUB       0x93u
 #define WASM_OP_F32_MUL       0x94u
 #define WASM_OP_F32_DIV       0x95u
+#define WASM_OP_F32_MIN       0x96u
+#define WASM_OP_F32_MAX       0x97u
 
 #define WASM_OP_F64_ABS       0x99u
 #define WASM_OP_F64_NEG       0x9au
@@ -168,6 +170,8 @@
 #define WASM_OP_F64_SUB       0xa1u
 #define WASM_OP_F64_MUL       0xa2u
 #define WASM_OP_F64_DIV       0xa3u
+#define WASM_OP_F64_MIN       0xa4u
+#define WASM_OP_F64_MAX       0xa5u
 
 #define WASM_OP_I32_WRAP_I64        0xa7u
 #define WASM_OP_I32_TRUNC_F32_S     0xa8u
@@ -1357,21 +1361,66 @@ static bool emit_wasm_value_expr(const WasmFnGen *g, uint32_t id) {
         case IR_VSMAX:
         case IR_VUMIN:
         case IR_VUMAX: {
+            if (ins->op == IR_VMUL && ty == IR_V16I8) {
+                /* Emulate i8x16.mul via i16x8.extmul_low/high_i8x16_u + even-byte shuffle */
+                static const uint8_t k_even_bytes[16] = {
+                    0u, 2u, 4u, 6u, 8u, 10u, 12u, 14u, 16u, 18u, 20u, 22u, 24u, 26u, 28u, 30u
+                };
+                return emit_get_val(g, ins->a) && emit_get_val(g, ins->b) &&
+                       emit_op(b, 0xfdu) && push_uleb(b, 0x9eu) &&
+                       emit_get_val(g, ins->a) && emit_get_val(g, ins->b) &&
+                       emit_op(b, 0xfdu) && push_uleb(b, 0x9fu) &&
+                       emit_op(b, 0xfdu) && push_uleb(b, 0x0du) &&
+                       zeus_buf_push_bytes(b, k_even_bytes, 16u);
+            }
+            if ((ins->op == IR_VSMIN || ins->op == IR_VSMAX ||
+                 ins->op == IR_VUMIN || ins->op == IR_VUMAX) && ty == IR_V2I64) {
+                /* Emulate i64x2 min/max via i64x2.lt_s / gt_s + v128.bitselect */
+                bool is_min = (ins->op == IR_VSMIN || ins->op == IR_VUMIN);
+                bool is_u = (ins->op == IR_VUMIN || ins->op == IR_VUMAX);
+                static const uint8_t k_sign64[16] = {
+                    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0x80u,
+                    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0x80u
+                };
+                if (!emit_get_val(g, ins->a) || !emit_get_val(g, ins->b)) { return false; }
+                if (is_u) {
+                    if (!emit_get_val(g, ins->a) ||
+                        !emit_op(b, 0xfdu) || !push_uleb(b, 0x0cu) ||
+                        !zeus_buf_push_bytes(b, k_sign64, 16u) ||
+                        !emit_op(b, 0xfdu) || !push_uleb(b, 0x51u) ||
+                        !emit_get_val(g, ins->b) ||
+                        !emit_op(b, 0xfdu) || !push_uleb(b, 0x0cu) ||
+                        !zeus_buf_push_bytes(b, k_sign64, 16u) ||
+                        !emit_op(b, 0xfdu) || !push_uleb(b, 0x51u)) {
+                        return false;
+                    }
+                } else {
+                    if (!emit_get_val(g, ins->a) || !emit_get_val(g, ins->b)) { return false; }
+                }
+                return emit_op(b, 0xfdu) && push_uleb(b, is_min ? 0xd8u : 0xd9u) &&
+                       emit_op(b, 0xfdu) && push_uleb(b, 0x52u);
+            }
             uint32_t sop = 0u;
             if (ins->op == IR_VAND) { sop = 0x4eu; }
             else if (ins->op == IR_VOR) { sop = 0x50u; }
             else if (ins->op == IR_VXOR) { sop = 0x51u; }
-            else if (ins->op == IR_VSMIN) { sop = 0xb6u; }
-            else if (ins->op == IR_VUMIN) { sop = 0xb7u; }
-            else if (ins->op == IR_VSMAX) { sop = 0xb8u; }
-            else if (ins->op == IR_VUMAX) { sop = 0xb9u; }
-            else if (ty == IR_V16I8) { sop = (ins->op == IR_VADD) ? 0x6eu : 0x71u; }
-            else if (ty == IR_V8I16) {
+            else if (ins->op == IR_VSMIN || ins->op == IR_VUMIN ||
+                     ins->op == IR_VSMAX || ins->op == IR_VUMAX) {
+                bool is_min = (ins->op == IR_VSMIN || ins->op == IR_VUMIN);
+                bool is_u = (ins->op == IR_VUMIN || ins->op == IR_VUMAX);
+                if (ty == IR_V16I8) { sop = is_min ? (is_u ? 0x77u : 0x76u) : (is_u ? 0x79u : 0x78u); }
+                else if (ty == IR_V8I16) { sop = is_min ? (is_u ? 0x97u : 0x96u) : (is_u ? 0x99u : 0x98u); }
+                else if (ty == IR_V4F32) { sop = is_min ? 0xe8u : 0xe9u; }
+                else if (ty == IR_V2F64) { sop = is_min ? 0xf4u : 0xf5u; }
+                else { sop = is_min ? (is_u ? 0xb7u : 0xb6u) : (is_u ? 0xb9u : 0xb8u); }
+            } else if (ty == IR_V16I8) {
+                sop = (ins->op == IR_VADD) ? 0x6eu : 0x71u;
+            } else if (ty == IR_V8I16) {
                 sop = (ins->op == IR_VADD) ? 0x8eu : (ins->op == IR_VSUB ? 0x91u : 0x95u);
             } else if (ty == IR_V4I32) {
                 sop = (ins->op == IR_VADD) ? 0xaeu : (ins->op == IR_VSUB ? 0xb1u : 0xb5u);
             } else if (ty == IR_V2I64) {
-                sop = (ins->op == IR_VADD) ? 0xceu : 0xd1u;
+                sop = (ins->op == IR_VADD) ? 0xceu : (ins->op == IR_VSUB ? 0xd1u : 0xd5u);
             } else if (ty == IR_V4F32) {
                 sop = (ins->op == IR_VADD) ? 0xe4u : (ins->op == IR_VSUB ? 0xe5u : (ins->op == IR_VMUL ? 0xe6u : 0xe7u));
             } else {
@@ -1383,19 +1432,50 @@ static bool emit_wasm_value_expr(const WasmFnGen *g, uint32_t id) {
         case IR_VCMP: {
             ZeusIrType op_ty = (ZeusIrType)g->fn->insts[ins->a].type;
             ZeusIrCmp cmp = (ZeusIrCmp)ins->cmp;
-            uint32_t sop = 0x37u;
-            if (op_ty == IR_V4I32) {
+            if (op_ty == IR_V2I64) {
+                bool is_u = (cmp == IR_CMP_ULT || cmp == IR_CMP_UGT ||
+                             cmp == IR_CMP_ULE || cmp == IR_CMP_UGE);
+                uint32_t sop = 0xd6u;
                 switch (cmp) {
-                    case IR_CMP_EQ:  sop = 0x37u; break;
-                    case IR_CMP_NE:  sop = 0x38u; break;
-                    case IR_CMP_SLT: sop = 0x39u; break;
-                    case IR_CMP_ULT: sop = 0x3au; break;
-                    case IR_CMP_SGT: sop = 0x3bu; break;
-                    case IR_CMP_UGT: sop = 0x3cu; break;
-                    case IR_CMP_SLE: sop = 0x3du; break;
-                    case IR_CMP_ULE: sop = 0x3eu; break;
-                    case IR_CMP_SGE: sop = 0x3fu; break;
-                    case IR_CMP_UGE: sop = 0x40u; break;
+                    case IR_CMP_EQ: sop = 0xd6u; break;
+                    case IR_CMP_NE: sop = 0xd7u; break;
+                    case IR_CMP_SLT: case IR_CMP_ULT: sop = 0xd8u; break;
+                    case IR_CMP_SGT: case IR_CMP_UGT: sop = 0xd9u; break;
+                    case IR_CMP_SLE: case IR_CMP_ULE: sop = 0xdau; break;
+                    case IR_CMP_SGE: case IR_CMP_UGE: sop = 0xdbu; break;
+                }
+                if (is_u) {
+                    static const uint8_t k_sign64[16] = {
+                        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0x80u,
+                        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0x80u
+                    };
+                    return emit_get_val(g, ins->a) &&
+                           emit_op(b, 0xfdu) && push_uleb(b, 0x0cu) &&
+                           zeus_buf_push_bytes(b, k_sign64, 16u) &&
+                           emit_op(b, 0xfdu) && push_uleb(b, 0x51u) &&
+                           emit_get_val(g, ins->b) &&
+                           emit_op(b, 0xfdu) && push_uleb(b, 0x0cu) &&
+                           zeus_buf_push_bytes(b, k_sign64, 16u) &&
+                           emit_op(b, 0xfdu) && push_uleb(b, 0x51u) &&
+                           emit_op(b, 0xfdu) && push_uleb(b, sop);
+                }
+                return emit_get_val(g, ins->a) && emit_get_val(g, ins->b) &&
+                       emit_op(b, 0xfdu) && push_uleb(b, sop);
+            }
+            uint32_t sop = 0x37u;
+            if (op_ty == IR_V16I8 || op_ty == IR_V8I16 || op_ty == IR_V4I32) {
+                uint32_t base_op = (op_ty == IR_V16I8) ? 0x23u : (op_ty == IR_V8I16 ? 0x2du : 0x37u);
+                switch (cmp) {
+                    case IR_CMP_EQ:  sop = base_op + 0u; break;
+                    case IR_CMP_NE:  sop = base_op + 1u; break;
+                    case IR_CMP_SLT: sop = base_op + 2u; break;
+                    case IR_CMP_ULT: sop = base_op + 3u; break;
+                    case IR_CMP_SGT: sop = base_op + 4u; break;
+                    case IR_CMP_UGT: sop = base_op + 5u; break;
+                    case IR_CMP_SLE: sop = base_op + 6u; break;
+                    case IR_CMP_ULE: sop = base_op + 7u; break;
+                    case IR_CMP_SGE: sop = base_op + 8u; break;
+                    case IR_CMP_UGE: sop = base_op + 9u; break;
                 }
             } else if (op_ty == IR_V4F32) {
                 switch (cmp) {
@@ -1424,7 +1504,10 @@ static bool emit_wasm_value_expr(const WasmFnGen *g, uint32_t id) {
                    emit_get_val(g, ins->a) &&
                    emit_op(b, 0xfdu) && push_uleb(b, 0x52u);
         case IR_VMOVMASK: {
-            uint32_t sop = (g->fn->insts[ins->a].type == IR_V2I64) ? 0xc4u : 0xa4u;
+            ZeusIrType aty = (ZeusIrType)g->fn->insts[ins->a].type;
+            uint32_t sop = (aty == IR_V16I8) ? 0x64u
+                         : (aty == IR_V8I16) ? 0x84u
+                         : ((aty == IR_V2I64 || aty == IR_V2F64) ? 0xc4u : 0xa4u);
             return emit_get_val(g, ins->a) && emit_op(b, 0xfdu) && push_uleb(b, sop);
         }
         case IR_VPACK:
@@ -1445,9 +1528,22 @@ static bool emit_wasm_value_expr(const WasmFnGen *g, uint32_t id) {
         }
         case IR_VBITCAST:
             return emit_get_val(g, ins->a);
-        case IR_VSHUFFLE:
+        case IR_VSHUFFLE: {
+            if (ins->cmp == 1u) {
+                /* PSHUFB: bit 7 zeroes lane, bits [3:0] index table -> mask with 0x8f before swizzle */
+                static const uint8_t k_pshufb_mask[16] = {
+                    0x8fu, 0x8fu, 0x8fu, 0x8fu, 0x8fu, 0x8fu, 0x8fu, 0x8fu,
+                    0x8fu, 0x8fu, 0x8fu, 0x8fu, 0x8fu, 0x8fu, 0x8fu, 0x8fu
+                };
+                return emit_get_val(g, ins->a) && emit_get_val(g, ins->b) &&
+                       emit_op(b, 0xfdu) && push_uleb(b, 0x0cu) &&
+                       zeus_buf_push_bytes(b, k_pshufb_mask, 16u) &&
+                       emit_op(b, 0xfdu) && push_uleb(b, 0x4eu) &&
+                       emit_op(b, 0xfdu) && push_uleb(b, 0x0eu);
+            }
             return emit_get_val(g, ins->a) && emit_get_val(g, ins->b) &&
                    emit_op(b, 0xfdu) && push_uleb(b, 0x0eu);
+        }
         case IR_VEXT: {
             uint8_t sh = (uint8_t)(ins->imm_u64 & 15u);
             if (!emit_get_val(g, ins->a) || !emit_get_val(g, ins->b) ||
@@ -1646,8 +1742,11 @@ static bool emit_wasm_inst(const WasmFnGen *g, uint32_t cur_bb, uint32_t id) {
         }
 
         case IR_FRAME_ADDR:
-        case IR_SRET_PTR:
             return (g->frame_size > 0u ? emit_local_get(b, g->loc_fp) : emit_global_get(b, 0u)) &&
+                   emit_local_set(b, g->val_local[id]);
+
+        case IR_SRET_PTR:
+            return (g->finfo->has_sret ? emit_local_get(b, 0u) : emit_ptr_const(b, p64, 0u)) &&
                    emit_local_set(b, g->val_local[id]);
 
         case IR_BLOCK_ADDR: {
@@ -1937,23 +2036,72 @@ static bool emit_wasm_inst(const WasmFnGen *g, uint32_t cur_bb, uint32_t id) {
         case IR_VREDUCE_UMIN:
         case IR_VREDUCE_UMAX: {
             uint32_t vl = g->val_local[ins->a];
-            if (ins->op == IR_VREDUCE_SMIN || ins->op == IR_VREDUCE_SMAX ||
-                ins->op == IR_VREDUCE_UMIN || ins->op == IR_VREDUCE_UMAX) {
-                uint32_t dst = g->val_local[id];
+            uint32_t dst = g->val_local[id];
+            bool is_minmax = (ins->op == IR_VREDUCE_SMIN || ins->op == IR_VREDUCE_SMAX ||
+                              ins->op == IR_VREDUCE_UMIN || ins->op == IR_VREDUCE_UMAX);
+            bool is_unsigned = (ins->op == IR_VREDUCE_UMIN || ins->op == IR_VREDUCE_UMAX);
+            if (ty == IR_F32 || ty == IR_F64) {
+                uint32_t ext_op = (ty == IR_F32) ? 0x1fu : 0x21u;
+                uint8_t nlanes = (ty == IR_F32) ? 4u : 2u;
+                uint8_t comb = (ins->op == IR_VREDUCE_SMIN || ins->op == IR_VREDUCE_UMIN)
+                                   ? (ty == IR_F32 ? WASM_OP_F32_MIN : WASM_OP_F64_MIN)
+                               : (ins->op == IR_VREDUCE_SMAX || ins->op == IR_VREDUCE_UMAX)
+                                   ? (ty == IR_F32 ? WASM_OP_F32_MAX : WASM_OP_F64_MAX)
+                                   : (ty == IR_F32 ? WASM_OP_F32_ADD : WASM_OP_F64_ADD);
+                if (!emit_local_get(b, vl) || !emit_op(b, 0xfdu) || !push_uleb(b, ext_op) ||
+                    !emit_op(b, 0u)) {
+                    return false;
+                }
+                for (uint8_t lane = 1u; lane < nlanes; lane++) {
+                    if (!emit_local_get(b, vl) || !emit_op(b, 0xfdu) || !push_uleb(b, ext_op) ||
+                        !emit_op(b, lane) || !emit_op(b, comb)) {
+                        return false;
+                    }
+                }
+                return emit_local_set(b, dst);
+            }
+            if (ty == IR_I64) {
+                if (is_minmax) {
+                    uint8_t cmp_op = (ins->op == IR_VREDUCE_SMIN) ? WASM_OP_I64_LT_S
+                                   : (ins->op == IR_VREDUCE_SMAX) ? WASM_OP_I64_GT_S
+                                   : (ins->op == IR_VREDUCE_UMIN) ? WASM_OP_I64_LT_U
+                                                                  : WASM_OP_I64_GT_U;
+                    return emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1du) && emit_op(b, 0u) &&
+                           emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1du) && emit_op(b, 1u) &&
+                           emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1du) && emit_op(b, 0u) &&
+                           emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1du) && emit_op(b, 1u) &&
+                           emit_op(b, cmp_op) && emit_op(b, WASM_OP_SELECT) &&
+                           emit_local_set(b, dst);
+                }
+                uint8_t comb = (ins->op == IR_VREDUCE_ADD) ? WASM_OP_I64_ADD
+                             : (ins->op == IR_VREDUCE_AND) ? WASM_OP_I64_AND
+                             : (ins->op == IR_VREDUCE_OR)  ? WASM_OP_I64_OR
+                                                           : WASM_OP_I64_XOR;
+                return emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1du) && emit_op(b, 0u) &&
+                       emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1du) && emit_op(b, 1u) &&
+                       emit_op(b, comb) &&
+                       emit_local_set(b, dst);
+            }
+            /* IR_I8 (16 lanes), IR_I16 (8 lanes), IR_I32 (4 lanes) -> i32 local */
+            uint32_t ext_op = (ty == IR_I8)  ? (is_unsigned ? 0x16u : 0x15u)
+                            : (ty == IR_I16) ? (is_unsigned ? 0x19u : 0x18u)
+                                             : 0x1bu;
+            uint8_t nlanes = (ty == IR_I8) ? 16u : (ty == IR_I16 ? 8u : 4u);
+            if (is_minmax) {
                 uint8_t cmp_op = (ins->op == IR_VREDUCE_SMIN) ? WASM_OP_I32_LT_S
                                : (ins->op == IR_VREDUCE_SMAX) ? WASM_OP_I32_GT_S
                                : (ins->op == IR_VREDUCE_UMIN) ? WASM_OP_I32_LT_U
                                                               : WASM_OP_I32_GT_U;
-                if (!emit_local_get(b, vl) || !emit_op(b, 0xfdu) || !push_uleb(b, 0x1bu) ||
+                if (!emit_local_get(b, vl) || !emit_op(b, 0xfdu) || !push_uleb(b, ext_op) ||
                     !emit_op(b, 0u) || !emit_local_set(b, dst)) {
                     return false;
                 }
-                for (uint8_t lane = 1u; lane < 4u; lane++) {
+                for (uint8_t lane = 1u; lane < nlanes; lane++) {
                     if (!emit_local_get(b, dst) ||
-                        !emit_local_get(b, vl) || !emit_op(b, 0xfdu) || !push_uleb(b, 0x1bu) ||
+                        !emit_local_get(b, vl) || !emit_op(b, 0xfdu) || !push_uleb(b, ext_op) ||
                         !emit_op(b, lane) ||
                         !emit_local_get(b, dst) ||
-                        !emit_local_get(b, vl) || !emit_op(b, 0xfdu) || !push_uleb(b, 0x1bu) ||
+                        !emit_local_get(b, vl) || !emit_op(b, 0xfdu) || !push_uleb(b, ext_op) ||
                         !emit_op(b, lane) ||
                         !emit_op(b, cmp_op) || !emit_op(b, WASM_OP_SELECT) ||
                         !emit_local_set(b, dst)) {
@@ -1962,41 +2110,26 @@ static bool emit_wasm_inst(const WasmFnGen *g, uint32_t cur_bb, uint32_t id) {
                 }
                 return true;
             }
-            if (ty == IR_I32) {
-                uint8_t comb = (ins->op == IR_VREDUCE_ADD) ? WASM_OP_I32_ADD
-                             : (ins->op == IR_VREDUCE_AND) ? WASM_OP_I32_AND
-                             : (ins->op == IR_VREDUCE_OR)  ? WASM_OP_I32_OR
-                                                           : WASM_OP_I32_XOR;
-                return emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1bu) && emit_op(b, 0u) &&
-                       emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1bu) && emit_op(b, 1u) &&
-                       emit_op(b, comb) &&
-                       emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1bu) && emit_op(b, 2u) &&
-                       emit_op(b, comb) &&
-                       emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1bu) && emit_op(b, 3u) &&
-                       emit_op(b, comb) &&
-                       emit_local_set(b, g->val_local[id]);
+            uint8_t comb = (ins->op == IR_VREDUCE_ADD) ? WASM_OP_I32_ADD
+                         : (ins->op == IR_VREDUCE_AND) ? WASM_OP_I32_AND
+                         : (ins->op == IR_VREDUCE_OR)  ? WASM_OP_I32_OR
+                                                       : WASM_OP_I32_XOR;
+            if (!emit_local_get(b, vl) || !emit_op(b, 0xfdu) || !push_uleb(b, ext_op) ||
+                !emit_op(b, 0u)) {
+                return false;
             }
-            if (ty == IR_I64) {
-                return emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1du) && emit_op(b, 0u) &&
-                       emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1du) && emit_op(b, 1u) &&
-                       emit_op(b, WASM_OP_I64_ADD) &&
-                       emit_local_set(b, g->val_local[id]);
+            for (uint8_t lane = 1u; lane < nlanes; lane++) {
+                if (!emit_local_get(b, vl) || !emit_op(b, 0xfdu) || !push_uleb(b, ext_op) ||
+                    !emit_op(b, lane) || !emit_op(b, comb)) {
+                    return false;
+                }
             }
-            if (ty == IR_F32) {
-                return emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1fu) && emit_op(b, 0u) &&
-                       emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1fu) && emit_op(b, 1u) &&
-                       emit_op(b, WASM_OP_F32_ADD) &&
-                       emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1fu) && emit_op(b, 2u) &&
-                       emit_op(b, WASM_OP_F32_ADD) &&
-                       emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x1fu) && emit_op(b, 3u) &&
-                       emit_op(b, WASM_OP_F32_ADD) &&
-                       emit_local_set(b, g->val_local[id]);
+            if (ty == IR_I8) {
+                if (!emit_i32_const(b, 0xff) || !emit_op(b, WASM_OP_I32_AND)) { return false; }
+            } else if (ty == IR_I16) {
+                if (!emit_i32_const(b, 0xffff) || !emit_op(b, WASM_OP_I32_AND)) { return false; }
             }
-            /* IR_F64: f64x2.extract_lane 0 + 1 */
-            return emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x21u) && emit_op(b, 0u) &&
-                   emit_local_get(b, vl) && emit_op(b, 0xfdu) && push_uleb(b, 0x21u) && emit_op(b, 1u) &&
-                   emit_op(b, WASM_OP_F64_ADD) &&
-                   emit_local_set(b, g->val_local[id]);
+            return emit_local_set(b, dst);
         }
 
         case IR_CLZ:
@@ -2438,9 +2571,12 @@ static bool emit_wasm_inst(const WasmFnGen *g, uint32_t cur_bb, uint32_t id) {
                            emit_op(b, WASM_OP_SELECT) &&
                            emit_op(b, WASM_OP_THROW) && push_uleb(b, 0u);
                 }
-                /* Native WASM IEEE-754 hardware math (f64/f32 abs & sqrt) + branchless int abs */
+                /* Native WASM IEEE-754 hardware math (f64/f32 abs & sqrt) + branchless int abs
+                 * (only when not locally defined in this module) */
+                const WasmFuncInfo *inline_fi = find_wasm_func(g->wm, ins->sym.ptr);
                 if (ins->arg_count == 1u && ins->call != NULL && !ins->call->is_variadic &&
                     ins->call->ret_abi.kind == ABI_SCALAR &&
+                    (inline_fi == NULL || inline_fi->is_import) &&
                     (g->fn->name.ptr == NULL || strcmp(g->fn->name.ptr, ins->sym.ptr) != 0)) {
                     uint32_t a0 = g->fn->arg_pool[ins->arg_start];
                     if (a0 < g->fn->inst_count && g->fn->insts[a0].type == ty) {
@@ -3628,7 +3764,8 @@ static bool compile_wasm_func(WasmMod *wm, WasmFuncInfo *finfo) {
                 ins->a < fn->inst_count) {
                 used_in_phi[ins->a] = 1u;
             }
-            if (ins->op == IR_VSADDLP || ins->op == IR_VA_ARG || ins->op == IR_SWITCH) {
+            if (ins->op == IR_VSADDLP || ins->op == IR_VA_ARG || ins->op == IR_SWITCH ||
+                ins->op == IR_CPUID) {
                 if (ins->a < fn->inst_count) { used_in_phi[ins->a] = 1u; }
             }
             if (ins->op == IR_VSMUL_SUM) {

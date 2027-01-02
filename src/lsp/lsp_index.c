@@ -724,6 +724,18 @@ void lsp_index_update_tu(LspWorkspaceIndex *idx, const char *tu_path,
     idx->dirty = true;
 }
 
+void lsp_index_remove_tu(LspWorkspaceIndex *idx, const char *tu_path) {
+    if (idx == NULL || tu_path == NULL) { return; }
+    for (size_t i = 0u; i < idx->tu_count; i++) {
+        if (strcmp(idx->tus[i]->tu_path, tu_path) == 0) {
+            tu_slice_free(idx->tus[i]);
+            idx->tus[i] = idx->tus[--idx->tu_count];
+            idx->dirty = true;
+            return;
+        }
+    }
+}
+
 bool lsp_index_tu_is_fresh(const LspWorkspaceIndex *idx, const char *tu_path) {
     if (idx == NULL || tu_path == NULL) { return false; }
     for (size_t i = 0u; i < idx->tu_count; i++) {

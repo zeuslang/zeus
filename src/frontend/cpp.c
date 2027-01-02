@@ -588,7 +588,8 @@ PpTok *pp_lex_buffer(CppState *cpp, const char *filename, const char *src, size_
              (c == '\\' && cpp_is_ucn_at(s, len, pos, NULL, NULL))) &&
             !((c == 'L' || c == 'u' || c == 'U') && pos + 1u < len &&
               (s[pos + 1u] == '"' || s[pos + 1u] == '\'' ||
-               (c == 'u' && s[pos + 1u] == '8' && pos + 2u < len && s[pos + 2u] == '"')))) {
+               (c == 'u' && s[pos + 1u] == '8' && pos + 2u < len &&
+                (s[pos + 2u] == '"' || s[pos + 2u] == '\''))))) {
             if ((k_fast_cc[c] & 1u) != 0u) {
                 pos++;
                 while (pos < len && (k_fast_cc[(unsigned char)s[pos]] & 2u) != 0u) {
@@ -628,8 +629,10 @@ PpTok *pp_lex_buffer(CppState *cpp, const char *filename, const char *src, size_
         } else if ((c == '"' || c == '\'') ||
                    ((c == 'L' || c == 'u' || c == 'U') && pos + 1u < len &&
                     (s[pos + 1u] == '"' || s[pos + 1u] == '\'')) ||
-                   (c == 'u' && pos + 2u < len && s[pos + 1u] == '8' && s[pos + 2u] == '"')) {
-            if (c == 'u' && pos + 2u < len && s[pos + 1u] == '8' && s[pos + 2u] == '"') {
+                   (c == 'u' && pos + 2u < len && s[pos + 1u] == '8' &&
+                    (s[pos + 2u] == '"' || s[pos + 2u] == '\''))) {
+            if (c == 'u' && pos + 2u < len && s[pos + 1u] == '8' &&
+                (s[pos + 2u] == '"' || s[pos + 2u] == '\'')) {
                 pos += 2u;
             } else if (c != '"' && c != '\'') {
                 pos++;
@@ -1790,7 +1793,8 @@ static PpTok *pp_cur_lex_one(CppState *cpp, PpCursor *cur, bool stop_at_nl) {
          (c == '\\' && cpp_is_ucn_at(s, len, cur->pos, NULL, NULL))) &&
         !((c == 'L' || c == 'u' || c == 'U') && cur->pos + 1u < len &&
           (s[cur->pos + 1u] == '"' || s[cur->pos + 1u] == '\'' ||
-           (c == 'u' && s[cur->pos + 1u] == '8' && cur->pos + 2u < len && s[cur->pos + 2u] == '"')))) {
+           (c == 'u' && s[cur->pos + 1u] == '8' && cur->pos + 2u < len &&
+            (s[cur->pos + 2u] == '"' || s[cur->pos + 2u] == '\''))))) {
         if ((k_fast_cc[c] & 1u) != 0u) {
             cur->pos++;
             while (cur->pos < len && (k_fast_cc[(unsigned char)s[cur->pos]] & 2u) != 0u) {
@@ -1830,8 +1834,10 @@ static PpTok *pp_cur_lex_one(CppState *cpp, PpCursor *cur, bool stop_at_nl) {
     } else if ((c == '"' || c == '\'') ||
                ((c == 'L' || c == 'u' || c == 'U') && cur->pos + 1u < len &&
                 (s[cur->pos + 1u] == '"' || s[cur->pos + 1u] == '\'')) ||
-               (c == 'u' && cur->pos + 2u < len && s[cur->pos + 1u] == '8' && s[cur->pos + 2u] == '"')) {
-        if (c == 'u' && cur->pos + 2u < len && s[cur->pos + 1u] == '8' && s[cur->pos + 2u] == '"') {
+               (c == 'u' && cur->pos + 2u < len && s[cur->pos + 1u] == '8' &&
+                (s[cur->pos + 2u] == '"' || s[cur->pos + 2u] == '\''))) {
+        if (c == 'u' && cur->pos + 2u < len && s[cur->pos + 1u] == '8' &&
+            (s[cur->pos + 2u] == '"' || s[cur->pos + 2u] == '\'')) {
             cur->pos += 2u;
         } else if (c != '"' && c != '\'') {
             cur->pos++;
@@ -2454,7 +2460,8 @@ static void cpp_scan_hot_tokens(CppState *cpp, PpCursor *cur, uint32_t cur_file_
         if ((k_fast_cc[c] & 1u) != 0u) {
             if ((c == 'L' || c == 'u' || c == 'U') && pos + 1u < len &&
                 (s[pos + 1u] == '"' || s[pos + 1u] == '\'' ||
-                 (c == 'u' && s[pos + 1u] == '8' && pos + 2u < len && s[pos + 2u] == '"'))) {
+                 (c == 'u' && s[pos + 1u] == '8' && pos + 2u < len &&
+                  (s[pos + 2u] == '"' || s[pos + 2u] == '\'')))) {
                 break;
             }
             size_t start = pos;
@@ -4592,7 +4599,8 @@ static void stream_run_step(CppState *cpp, StreamRunState *st,
         if (((k_fast_cc[c] & 1u) != 0u &&
              !((c == 'L' || c == 'u' || c == 'U') && cur.pos + 1u < len &&
                (s[cur.pos + 1u] == '"' || s[cur.pos + 1u] == '\'' ||
-                (c == 'u' && s[cur.pos + 1u] == '8' && cur.pos + 2u < len && s[cur.pos + 2u] == '"')))) ||
+                (c == 'u' && s[cur.pos + 1u] == '8' && cur.pos + 2u < len &&
+                 (s[cur.pos + 2u] == '"' || s[cur.pos + 2u] == '\''))))) ||
             c >= 0x80u || (c == '\\' && cpp_is_ucn_at(s, len, cur.pos, NULL, NULL))) {
             bool is_ext_ident = false;
             if ((k_fast_cc[c] & 1u) != 0u) {
@@ -4955,9 +4963,11 @@ static void stream_run_step(CppState *cpp, StreamRunState *st,
         if ((c == '"' || c == '\'') ||
             ((c == 'L' || c == 'u' || c == 'U') && cur.pos + 1u < len &&
              (s[cur.pos + 1u] == '"' || s[cur.pos + 1u] == '\'')) ||
-            (c == 'u' && cur.pos + 2u < len && s[cur.pos + 1u] == '8' && s[cur.pos + 2u] == '"')) {
+            (c == 'u' && cur.pos + 2u < len && s[cur.pos + 1u] == '8' &&
+             (s[cur.pos + 2u] == '"' || s[cur.pos + 2u] == '\''))) {
             bool has_prefix = (c != '"' && c != '\'');
-            if (c == 'u' && cur.pos + 2u < len && s[cur.pos + 1u] == '8' && s[cur.pos + 2u] == '"') {
+            if (c == 'u' && cur.pos + 2u < len && s[cur.pos + 1u] == '8' &&
+                (s[cur.pos + 2u] == '"' || s[cur.pos + 2u] == '\'')) {
                 cur.pos += 2u;
             } else if (has_prefix) {
                 cur.pos++;
@@ -6196,8 +6206,28 @@ bool zeus_tokens_emit_preprocessed(const ZeusTokenList *tokens, FILE *out) {
                 break;
             }
             case TOK_CHAR_LIT: {
-                char ch = (char)(t->int_val & 0xffu);
-                emit_escaped_cstr(out, &ch, 1u, '\'');
+                if (t->int_suffix == 1u) {
+                    fprintf(out, "L'\\x%llx'", (unsigned long long)t->int_val);
+                } else if (t->int_suffix == 2u) {
+                    fprintf(out, "u'\\x%llx'", (unsigned long long)(t->int_val & 0xffffu));
+                } else if (t->int_suffix == 3u) {
+                    fprintf(out, "U'\\x%llx'", (unsigned long long)(t->int_val & 0xffffffffu));
+                } else if (t->int_val > 0xffu) {
+                    char mb[8];
+                    size_t mn = 0u;
+                    uint64_t v = t->int_val;
+                    uint8_t rev[8];
+                    size_t rn = 0u;
+                    while (v != 0u && rn < 8u) {
+                        rev[rn++] = (uint8_t)(v & 0xffu);
+                        v >>= 8u;
+                    }
+                    while (rn > 0u) { mb[mn++] = (char)rev[--rn]; }
+                    emit_escaped_cstr(out, mb, mn, '\'');
+                } else {
+                    char ch = (char)(t->int_val & 0xffu);
+                    emit_escaped_cstr(out, &ch, 1u, '\'');
+                }
                 break;
             }
             case TOK_STR_LIT:

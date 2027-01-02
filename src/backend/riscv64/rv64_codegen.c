@@ -2474,10 +2474,21 @@ retry_emit:
                     break;
                 }
 
-                case IR_FRAME_ADDR:
-                case IR_SRET_PTR: {
+                case IR_FRAME_ADDR: {
                     uint32_t dst = (g.val_reg[cur] >= 0) ? (uint32_t)g.val_reg[cur] : RV64_T0;
                     ok = zeus_rv64_emit(b, rv64_mv(dst, RV64_S0)) && rv_store_gp(&g, cur, dst);
+                    break;
+                }
+
+                case IR_SRET_PTR: {
+                    uint32_t dst = (g.val_reg[cur] >= 0) ? (uint32_t)g.val_reg[cur] : RV64_T0;
+                    if (g.has_sret) {
+                        ok = zeus_rv64_emit_load_off(b, dst, RV64_S0, -(int64_t)g.sret_off,
+                                                     8u, false, RV64_T2) &&
+                             rv_store_gp(&g, cur, dst);
+                    } else {
+                        ok = zeus_rv64_emit(b, rv64_mv(dst, RV64_ZERO)) && rv_store_gp(&g, cur, dst);
+                    }
                     break;
                 }
 
@@ -3208,8 +3219,8 @@ retry_emit:
 
                 case IR_CPUID: {
                     uint32_t ptr = rv_get_gp(&g, ins->a, RV64_T0, &ok);
-                    ok = ok && zeus_rv64_emit_store_off(b, ptr, RV64_ZERO, 0, 8u, RV64_T2) &&
-                         zeus_rv64_emit_store_off(b, ptr, RV64_ZERO, 8, 8u, RV64_T2);
+                    ok = ok && zeus_rv64_emit_store_off(b, RV64_ZERO, ptr, 0, 8u, RV64_T2) &&
+                         zeus_rv64_emit_store_off(b, RV64_ZERO, ptr, 8, 8u, RV64_T2);
                     break;
                 }
 

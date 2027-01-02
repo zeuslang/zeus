@@ -1438,6 +1438,7 @@ static ZeusStatus compile_string_impl(ZeusContext *ctx, const char *fname, const
     /* Streaming per-function AST -> IR lowering for -O1/-O2 (and non-ARM64 -O0) on larger TUs:
      * recycles FuncAstArena after every function body so AST nodes are never retained for the TU! */
     if (!ctx->timings_enabled && !safec_on && !c23_mode && !ubsan_on && !ctx->instrument_functions && !ctx->syntax_only && !ctx->lto_enabled && (stream_fp != NULL || len > 4096u) &&
+        (ctx->diags.warn_flags & ~((uint32_t)ZEUS_WARN_SUPPRESS_ALL | (uint32_t)ZEUS_WARN_ERROR)) == 0u &&
         (ctx->dump_flags & (ZEUS_DUMP_TOKENS | ZEUS_DUMP_AST)) == 0u) {
         ZeusTokenList tokens;
         ZeusCppStream *cs = (stream_fp != NULL)
@@ -1935,6 +1936,7 @@ ZeusStatus zeus_compile_file(ZeusContext *ctx, const char *path) {
     bool ubsan_on = (ctx->ubsan_flags & ZEUS_UBSAN_ENABLE) != 0u;
     bool can_stream_fp = (!ctx->timings_enabled && !safec_on && !c23_mode && !ubsan_on && !ctx->instrument_functions && !ctx->syntax_only &&
                           !ctx->lto_enabled && len > 2u * 1024u * 1024u &&
+                          (ctx->diags.warn_flags & ~((uint32_t)ZEUS_WARN_SUPPRESS_ALL | (uint32_t)ZEUS_WARN_ERROR)) == 0u &&
                           (ctx->dump_flags & (ZEUS_DUMP_TOKENS | ZEUS_DUMP_AST)) == 0u);
     ZeusStatus st;
     if (can_stream_fp) {

@@ -462,6 +462,7 @@ jobs:
         if: needs.resolve-version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.resolve-version.outputs.tag }}
           PRERELEASE: ${{ needs.resolve-version.outputs.prerelease }}
         run: |
@@ -490,11 +491,12 @@ jobs:
             release-assets/SHA256SUMS.txt
             release-assets/PROVENANCE.txt
           )
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
-            gh release edit "${TAG}" --notes-file release-assets/RELEASE_NOTES.md
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --notes-file release-assets/RELEASE_NOTES.md
           else
             gh release create "${TAG}" "${ASSETS[@]}" \
+              --repo "${GITHUB_REPOSITORY}" \
               --target "${GITHUB_SHA}" \
               --title "Zeus ${TAG}" \
               --notes-file release-assets/RELEASE_NOTES.md \

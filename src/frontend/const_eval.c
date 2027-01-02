@@ -617,6 +617,16 @@ static bool eval_u64_ex_rec(const ZeusExpr *e, ZeusDiagList *diags, bool fold_co
                 bool ov = false;
                 if (tr->kind == TY_BOOL) {
                     ov = (r_hi != 0u || r_lo > 1u);
+                } else if (tr->size >= 16u) {
+                    /* Exact 128-bit range check for 64-bit operands */
+                    bool is_mul = (strcmp(fn, "__builtin_mul_overflow_p") == 0);
+                    bool both_u = ta->is_unsigned && tb->is_unsigned;
+                    bool res_neg = !(is_mul && both_u) && ((r_hi >> 63) != 0u);
+                    if (tr->is_unsigned) {
+                        ov = res_neg;
+                    } else {
+                        ov = (is_mul && both_u && ((r_hi >> 63) != 0u));
+                    }
                 } else if (tr->is_unsigned) {
                     uint64_t max_u = (tr->size >= 8u) ? UINT64_MAX : ((UINT64_C(1) << (tr->size * 8u)) - 1u);
                     ov = (r_hi != 0u || r_lo > max_u);

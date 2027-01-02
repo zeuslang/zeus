@@ -42,7 +42,7 @@ One binary and static library (`libzeus.a`, `libzeus_interp.a`, `libzeus_vm.a`) 
 | **ARM64 `-O2` Runtime** | **0.86× Apple Clang 21 `-O2` geomean** across 18 C11 library benchmarks (WebP `1.17×–1.30×`, X25519 `1.09×`, WASM JIT `1.00×`, AES-128-GCM `0.94×`, PNG+NEON `0.92×`) | `make bench-runtime` |
 | **Safe C `-O2` Code Size** | **1.00× Apple Clang `-O2`** (`780 B` / `195 insns` each) on the Safe C benchmark functions | `make test-safec` |
 | **Cross-OS Live Matrix** | **32 / 32 pass** across `arm64-linux-musl`, `arm64-linux-gnu.2.28`, `arm64-linux-gnu.2.36`, and `arm64-windows` executed on Debian 13 and Windows 11 | `tests/unit/test_sysroot.c` |
-| **Safe C Suite** | 37 pass suites (including 77-macro strict-C11 `<safec.h>` erasure), 213 negative soundness tests, 28 hole proofs, 28 trap tests, cross-TU link checks, and 0-error `include/zeus.h` | `make test-safec` |
+| **Safe C Suite** | 40+ pass suites (including strict-C11 `<safec.h>` erasure), 240+ negative soundness tests, 28 hole proofs, 28 trap tests, cross-TU link checks, and 0-error `include/zeus.h` | `make test-safec` |
 | **Sanitizers & Bootstrap** | 0 ASan/UBSan/TSan issues; 3-stage byte-identical bootstrap (`stage1 == stage2`) | `make test-san`, `make bootstrap` |
 
 ---

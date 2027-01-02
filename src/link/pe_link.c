@@ -909,8 +909,13 @@ static bool pe_ingest_coff_bytes(PeLinker *lk, const uint8_t *buf, size_t len, c
         sm->size = raw_sz;
         sm->is_comdat = (chars & 0x00001000u) != 0u; /* IMAGE_SCN_LNK_COMDAT */
         if (dst == PSEC_NONE || dst == PSEC_CRT_XCU || raw_sz == 0u) { continue; }
+        uint32_t align_code = (chars >> 20) & 0xfu;
+        size_t coff_al = (align_code >= 1u && align_code <= 14u)
+                             ? ((size_t)1u << (align_code - 1u)) : 1u;
+        if (coff_al > 4096u) { coff_al = 4096u; }
         if (dst == PSEC_BSS) {
-            lk->bss_size = pe_align(lk->bss_size, 64u);
+            size_t bss_al = coff_al > 64u ? coff_al : 64u;
+            lk->bss_size = pe_align(lk->bss_size, bss_al);
             sm->merged_off = lk->bss_size;
             lk->bss_size += raw_sz;
         } else {
@@ -923,6 +928,7 @@ static bool pe_ingest_coff_bytes(PeLinker *lk, const uint8_t *buf, size_t len, c
                        : (dst == PSEC_PDATA ? &lk->pdata
                        : (dst == PSEC_TLS ? &lk->tls_data : &lk->data)));
             size_t al = (dst == PSEC_TEXT || dst == PSEC_TLS) ? 16u : (dst == PSEC_PDATA ? 4u : 64u);
+            if (coff_al > al) { al = coff_al; }
             if (!zeus_buf_align_zero(tb, al)) { return false; }
             sm->merged_off = tb->len;
             if (!zeus_buf_push_bytes(tb, buf + raw_ptr, raw_sz)) { return false; }
@@ -981,6 +987,7 @@ static bool pe_ingest_coff_bytes(PeLinker *lk, const uint8_t *buf, size_t len, c
                     gs->is_common = true;
                     if (val > gs->common_size) { gs->common_size = val; }
                 }
+                if ((uint32_t)naux > nsyms - 1u - i) { break; }
                 i += naux;
                 continue;
             }
@@ -997,6 +1004,7 @@ static bool pe_ingest_coff_bytes(PeLinker *lk, const uint8_t *buf, size_t len, c
                     return false;
                 }
             }
+            if ((uint32_t)naux > nsyms - 1u - i) { break; }
             i += naux;
         }
 
@@ -1020,6 +1028,7 @@ static bool pe_ingest_coff_bytes(PeLinker *lk, const uint8_t *buf, size_t len, c
                     }
                 }
             }
+            if ((uint32_t)naux > nsyms - 1u - i) { break; }
             i += naux;
         }
     }
@@ -1525,6 +1534,7 @@ static bool pe_parse_long_imp_member(PeLinker *lk, const uint8_t *buf, size_t le
                 if (!pe_add_imp_hint(lk, sname, dll)) { return false; }
             }
         }
+        if ((uint32_t)naux > nsyms - 1u - i) { break; }
         i += naux;
     }
     return true;
@@ -3416,7 +3426,7 @@ bool zeus_link_pe(const ZeusPeLinkOptions *opts, ZeusDiagList *diags) {
     }
     bool has_edata = (opts->is_dll && exp_count > 0u);
     bool has_pdata = (lk.pdata.len > 0u);
-    const ZeusObjImage *in_mem_dbg = (opts->in_mem_obj_count == 1u && opts->input_path_count == 0u &&
+    const ZeusObjImage *in_mem_dbg = (opts->in_mem_obj_count == 1u &&
                                      opts->in_mem_objs[0]->emit_debug_info &&
                                      opts->in_mem_objs[0]->text.len > 0u)
                                         ? opts->in_mem_objs[0] : NULL;
@@ -3688,6 +3698,7 @@ bool zeus_link_pe(const ZeusPeLinkOptions *opts, ZeusDiagList *diags) {
         const PeObj *lo = &lk.objs[r->obj_idx];
         const PeObjSym *ls = &lo->syms[r->sym_idx];
         uint64_t tgt_rva = 0u;
+        uint64_t tgt_sec_rva = tls_rva;
         if (ls->is_ext) {
             if (ls->gsym_idx >= lk.gsym_count) {
                 pe_err(diags, "pe_link: relocation external symbol index out of range");
@@ -3696,6 +3707,7 @@ bool zeus_link_pe(const ZeusPeLinkOptions *opts, ZeusDiagList *diags) {
             const PeGlobalSym *gs = &lk.gsyms[ls->gsym_idx];
             if (gs->is_defined) {
                 tgt_rva = (uint64_t)sec_rva[gs->sec] + gs->off;
+                tgt_sec_rva = (uint64_t)(gs->sec == PSEC_BSS ? data_rva : sec_rva[gs->sec]);
             } else if (gs->is_imp_ptr) {
                 if (gs->imp_target_gi >= lk.gsym_count) {
                     pe_err(diags, "pe_link: invalid __imp_ target symbol");
@@ -3704,15 +3716,18 @@ bool zeus_link_pe(const ZeusPeLinkOptions *opts, ZeusDiagList *diags) {
                 const PeGlobalSym *tgs = &lk.gsyms[gs->imp_target_gi];
                 if (tgs->dll_idx < lk.dll_count) {
                     tgt_rva = (uint64_t)lk.dlls[tgs->dll_idx].iat_rva + (uint64_t)tgs->iat_slot * 8u;
+                    tgt_sec_rva = (uint64_t)idata_rva;
                 } else {
                     pe_err(diags, "pe_link: unresolved __imp_ target DLL");
                     goto cleanup;
                 }
             } else {
                 tgt_rva = (uint64_t)text_rva + thunks_off_in_text + (uint64_t)gs->thunk_idx * thunk_sz;
+                tgt_sec_rva = (uint64_t)text_rva;
             }
         } else {
             tgt_rva = (uint64_t)sec_rva[ls->sec] + ls->off;
+            tgt_sec_rva = (uint64_t)(ls->sec == PSEC_BSS ? data_rva : sec_rva[ls->sec]);
         }
 
         ZeusBuf *sbuf = (r->sec == PSEC_TEXT) ? &lk.text
@@ -3744,13 +3759,13 @@ bool zeus_link_pe(const ZeusPeLinkOptions *opts, ZeusDiagList *diags) {
                     pe_patch_arm64_lo12(slot, tgt_rva + (uint64_t)r->addend, true);
                     break;
                 case PE_REL_ARM64_SECREL_HIGH12A: {
-                    uint64_t secrel = (tgt_rva - tls_rva) + (uint64_t)r->addend;
+                    uint64_t secrel = (tgt_rva - tgt_sec_rva) + (uint64_t)r->addend;
                     uint32_t hi12 = (uint32_t)((secrel >> 12) & 0xfffu);
                     zeus_write_le32(slot, (pe_rd32(slot) & ~(0xfffu << 10)) | (hi12 << 10));
                     break;
                 }
                 case PE_REL_ARM64_SECREL_LOW12A: {
-                    uint64_t secrel = (tgt_rva - tls_rva) + (uint64_t)r->addend;
+                    uint64_t secrel = (tgt_rva - tgt_sec_rva) + (uint64_t)r->addend;
                     uint32_t lo12 = (uint32_t)(secrel & 0xfffu);
                     zeus_write_le32(slot, (pe_rd32(slot) & ~(0xfffu << 10)) | (lo12 << 10));
                     break;
@@ -3792,7 +3807,7 @@ bool zeus_link_pe(const ZeusPeLinkOptions *opts, ZeusDiagList *diags) {
                     zeus_write_le32(slot, (uint32_t)(tgt_rva + (uint64_t)r->addend));
                     break;
                 case PE_REL_AMD64_SECREL: {
-                    uint32_t secrel = (uint32_t)((tgt_rva - tls_rva) + (uint64_t)r->addend);
+                    uint32_t secrel = (uint32_t)((tgt_rva - tgt_sec_rva) + (uint64_t)r->addend);
                     zeus_write_le32(slot, secrel);
                     break;
                 }

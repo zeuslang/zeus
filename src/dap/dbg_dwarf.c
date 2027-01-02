@@ -727,13 +727,14 @@ static bool dw_read_form(const uint8_t *sec, size_t end, size_t *pos,
     case 0x08u: { /* DW_FORM_string */
         out->str = (const char *)(sec + *pos);
         while (*pos < end && sec[*pos] != 0u) { (*pos)++; }
-        if (*pos < end) { (*pos)++; }
+        if (*pos >= end) { out->str = NULL; return false; }
+        (*pos)++;
         return true;
     }
     case 0x09u: /* DW_FORM_block */
     case 0x18u: { /* DW_FORM_exprloc */
         uint64_t n = 0u;
-        if (!rd_uleb(sec, end, pos, &n) || *pos + (size_t)n > end) { return false; }
+        if (!rd_uleb(sec, end, pos, &n) || n > (uint64_t)(end - *pos)) { return false; }
         out->block = sec + *pos;
         out->block_len = (size_t)n;
         *pos += (size_t)n;
@@ -763,7 +764,8 @@ static bool dw_read_form(const uint8_t *sec, size_t end, size_t *pos,
         if (*pos + 4u > end) { return false; }
         uint32_t soff = rd_u32(sec + *pos);
         *pos += 4u;
-        if (secs->debug_str != NULL && soff < secs->debug_str_len) {
+        if (secs->debug_str != NULL && soff < secs->debug_str_len &&
+            memchr(secs->debug_str + soff, 0, secs->debug_str_len - soff) != NULL) {
             out->str = (const char *)(secs->debug_str + soff);
         }
         return true;
@@ -803,7 +805,12 @@ static bool dw_read_form(const uint8_t *sec, size_t end, size_t *pos,
     }
     case 0x16u: { /* DW_FORM_indirect */
         uint64_t real_form = 0u;
-        if (!rd_uleb(sec, end, pos, &real_form)) { return false; }
+        uint32_t ind_hops = 0u;
+        do {
+            if (!rd_uleb(sec, end, pos, &real_form)) { return false; }
+            ind_hops++;
+            if (ind_hops > 16u) { return false; }
+        } while (real_form == 0x16u);
         return dw_read_form(sec, end, pos, real_form, 0, addr_size, cu_off,
                             str_offs_base, addr_base, secs, out);
     }
@@ -826,7 +833,8 @@ static bool dw_read_form(const uint8_t *sec, size_t end, size_t *pos,
         if (*pos + 4u > end) { return false; }
         uint32_t soff = rd_u32(sec + *pos);
         *pos += 4u;
-        if (secs->debug_line_str != NULL && soff < secs->debug_line_str_len) {
+        if (secs->debug_line_str != NULL && soff < secs->debug_line_str_len &&
+            memchr(secs->debug_line_str + soff, '\0', secs->debug_line_str_len - soff) != NULL) {
             out->str = (const char *)(secs->debug_line_str + soff);
         }
         return true;
@@ -1675,7 +1683,7 @@ static bool dw_parse_macho64(DbgDwarf *dw, const uint8_t *buf, size_t len,
                 const char *sectname = (const char *)(buf + spos);
                 uint64_t ssz = rd_u64(buf + spos + 40u);
                 uint32_t soff = rd_u32(buf + spos + 48u);
-                if (soff == 0u || ssz == 0u || (size_t)soff + (size_t)ssz > len) { continue; }
+                if (soff == 0u || ssz == 0u || (size_t)soff > len || ssz > (uint64_t)(len - (size_t)soff)) { continue; }
                 char sn16[17];
                 memcpy(sn16, sectname, 16u);
                 sn16[16] = '\0';
@@ -1722,6 +1730,7 @@ static bool dw_parse_macho64(DbgDwarf *dw, const uint8_t *buf, size_t len,
                     if ((n_type & 0xe0u) != 0u) { continue; } /* N_STAB */
                     if ((n_type & 0x0eu) != 0x0eu) { continue; } /* N_SECT */
                     if (n_strx >= strsize || n_val == 0u) { continue; }
+                    if (memchr(buf + stroff + n_strx, '\0', (size_t)(strsize - n_strx)) == NULL) { continue; }
                     const char *name = (const char *)(buf + stroff + n_strx);
                     if (name[0] == '_') { name++; }
                     dw_add_sym(dw, name, n_val, 0u, n_sect == 1u);
@@ -1751,15 +1760,19 @@ static bool dw_parse_elf64(DbgDwarf *dw, const uint8_t *buf, size_t len, DwSecti
     uint16_t phentsize = rd_u16(buf + 54u);
     uint16_t phnum = rd_u16(buf + 56u);
     bool have_base = false;
-    for (uint16_t i = 0u; i < phnum; i++) {
-        size_t po = (size_t)phoff + (size_t)i * (size_t)phentsize;
-        if (po + 56u > len) { break; }
-        uint32_t p_type = rd_u32(buf + po);
-        if (p_type == 1u) { /* PT_LOAD */
-            uint64_t vaddr = rd_u64(buf + po + 16u);
-            if (!have_base || vaddr < dw->link_base) {
-                dw->link_base = vaddr;
-                have_base = true;
+    if (phoff <= (uint64_t)len && phentsize >= 56u) {
+        for (uint16_t i = 0u; i < phnum; i++) {
+            uint64_t disp = (uint64_t)i * (uint64_t)phentsize;
+            if (disp > (uint64_t)len - phoff) { break; }
+            size_t po = (size_t)(phoff + disp);
+            if (len - po < 56u) { break; }
+            uint32_t p_type = rd_u32(buf + po);
+            if (p_type == 1u) { /* PT_LOAD */
+                uint64_t vaddr = rd_u64(buf + po + 16u);
+                if (!have_base || vaddr < dw->link_base) {
+                    dw->link_base = vaddr;
+                    have_base = true;
+                }
             }
         }
     }
@@ -1769,26 +1782,29 @@ static bool dw_parse_elf64(DbgDwarf *dw, const uint8_t *buf, size_t len, DwSecti
     uint16_t shentsize = rd_u16(buf + 58u);
     uint16_t shnum = rd_u16(buf + 60u);
     uint16_t shstrndx = rd_u16(buf + 62u);
-    if (shoff == 0u || shnum == 0u || shentsize < 64u || shstrndx >= shnum) { return true; }
-    size_t shstr_hdr = (size_t)shoff + (size_t)shstrndx * (size_t)shentsize;
-    if (shstr_hdr + 64u > len) { return true; }
+    if (shoff == 0u || shoff > (uint64_t)len || shnum == 0u || shentsize < 64u || shstrndx >= shnum) { return true; }
+    uint64_t shstr_disp = (uint64_t)shstrndx * (uint64_t)shentsize;
+    if (shstr_disp > (uint64_t)len - shoff || (uint64_t)len - (shoff + shstr_disp) < 64u) { return true; }
+    size_t shstr_hdr = (size_t)(shoff + shstr_disp);
     uint64_t shstr_off = rd_u64(buf + shstr_hdr + 24u);
     uint64_t shstr_sz = rd_u64(buf + shstr_hdr + 32u);
-    if (shstr_off + shstr_sz > len) { return true; }
+    if (shstr_off > (uint64_t)len || shstr_sz > (uint64_t)len - shstr_off) { return true; }
 
     for (uint16_t i = 0u; i < shnum; i++) {
-        size_t ho = (size_t)shoff + (size_t)i * (size_t)shentsize;
-        if (ho + 64u > len) { break; }
+        uint64_t hdisp = (uint64_t)i * (uint64_t)shentsize;
+        if (hdisp > (uint64_t)len - shoff || (uint64_t)len - (shoff + hdisp) < 64u) { break; }
+        size_t ho = (size_t)(shoff + hdisp);
         uint32_t sh_name = rd_u32(buf + ho);
         uint32_t sh_type = rd_u32(buf + ho + 4u);
         uint64_t s_off = rd_u64(buf + ho + 24u);
         uint64_t s_sz = rd_u64(buf + ho + 32u);
         uint32_t s_link = rd_u32(buf + ho + 40u);
         uint64_t s_entsz = rd_u64(buf + ho + 56u);
-        if (sh_name >= shstr_sz) { continue; }
+        if ((uint64_t)sh_name >= shstr_sz ||
+            memchr(buf + shstr_off + sh_name, '\0', (size_t)(shstr_sz - sh_name)) == NULL) { continue; }
         const char *sname = (const char *)(buf + shstr_off + sh_name);
 
-        if (s_off + s_sz <= len && s_sz > 0u) {
+        if (s_off <= (uint64_t)len && s_sz <= (uint64_t)len - s_off && s_sz > 0u) {
             if (strcmp(sname, ".debug_line") == 0) {
                 secs->debug_line = buf + s_off;
                 secs->debug_line_len = (size_t)s_sz;
@@ -1815,11 +1831,12 @@ static bool dw_parse_elf64(DbgDwarf *dw, const uint8_t *buf, size_t len, DwSecti
                 secs->eh_frame_len = (size_t)s_sz;
                 secs->eh_frame_vaddr = rd_u64(buf + ho + 16u);
             } else if (sh_type == 2u && s_entsz >= 24u && s_link < shnum) { /* SHT_SYMTAB */
-                size_t lho = (size_t)shoff + (size_t)s_link * (size_t)shentsize;
-                if (lho + 64u <= len) {
+                uint64_t ldisp = (uint64_t)s_link * (uint64_t)shentsize;
+                if (ldisp <= (uint64_t)len - shoff && (uint64_t)len - (shoff + ldisp) >= 64u) {
+                    size_t lho = (size_t)(shoff + ldisp);
                     uint64_t str_off = rd_u64(buf + lho + 24u);
                     uint64_t str_sz = rd_u64(buf + lho + 32u);
-                    if (str_off + str_sz <= len) {
+                    if (str_off <= (uint64_t)len && str_sz <= (uint64_t)len - str_off) {
                         size_t nsyms = (size_t)(s_sz / s_entsz);
                         for (size_t si = 0u; si < nsyms; si++) {
                             size_t eo = (size_t)s_off + si * (size_t)s_entsz;
@@ -1828,7 +1845,8 @@ static bool dw_parse_elf64(DbgDwarf *dw, const uint8_t *buf, size_t len, DwSecti
                             uint16_t st_shndx = rd_u16(buf + eo + 6u);
                             uint64_t st_val = rd_u64(buf + eo + 8u);
                             uint64_t st_size = rd_u64(buf + eo + 16u);
-                            if (st_shndx == 0u || st_name >= str_sz || st_val == 0u) { continue; }
+                            if (st_shndx == 0u || (uint64_t)st_name >= str_sz || st_val == 0u) { continue; }
+                            if (memchr(buf + str_off + st_name, '\0', (size_t)(str_sz - st_name)) == NULL) { continue; }
                             uint8_t st_type = st_info & 0x0fu;
                             if (st_type != 2u && st_type != 1u && st_type != 0u) { continue; }
                             const char *name = (const char *)(buf + str_off + st_name);
@@ -1892,7 +1910,9 @@ static bool dw_parse_pe64(DbgDwarf *dw, const uint8_t *buf, size_t len, DwSectio
         const char *sname = sname_buf;
         if (sname_buf[0] == '/' && strtab != NULL) {
             size_t soff = (size_t)strtoul(sname_buf + 1, NULL, 10);
-            if (soff < strtab_len) { sname = (const char *)(strtab + soff); }
+            if (soff < strtab_len && memchr(strtab + soff, '\0', strtab_len - soff) != NULL) {
+                sname = (const char *)(strtab + soff);
+            }
         }
         uint32_t v_sz = rd_u32(buf + sh_off + 8u);
         uint32_t v_addr = rd_u32(buf + sh_off + 12u);
@@ -1945,7 +1965,8 @@ static bool dw_parse_pe64(DbgDwarf *dw, const uint8_t *buf, size_t len, DwSectio
                 const char *name = NULL;
                 if (rd_u32(buf + eo) == 0u) {
                     uint32_t soff = rd_u32(buf + eo + 4u);
-                    if (strtab != NULL && soff < strtab_len) {
+                    if (strtab != NULL && soff < strtab_len &&
+                        memchr(strtab + soff, '\0', strtab_len - soff) != NULL) {
                         name = (const char *)(strtab + soff);
                     }
                 } else {
@@ -1958,6 +1979,7 @@ static bool dw_parse_pe64(DbgDwarf *dw, const uint8_t *buf, size_t len, DwSectio
                     dw_add_sym(dw, name, addr, 0u, (sym_ty & 0x20u) != 0u || sec_num == 1);
                 }
             }
+            if ((uint32_t)naux > nsyms - 1u - i) { break; }
             i += naux;
         }
     }

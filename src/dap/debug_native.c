@@ -590,7 +590,7 @@ void nat_format_value(const NatSession *s, const DbgType *t, uint64_t addr,
         return;
     }
     if (t->kind == DBG_TY_TYPEDEF && t->ref_type_off != 0u) {
-        nat_format_value(s, nat_unwrap_type(&s->dw, t->ref_type_off), addr, in_reg, reg_val, depth, out);
+        nat_format_value(s, nat_unwrap_type(&s->dw, t->ref_type_off), addr, in_reg, reg_val, depth + 1, out);
         return;
     }
 

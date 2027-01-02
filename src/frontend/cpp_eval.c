@@ -71,6 +71,10 @@ static IfVal eval_if_primary(IfEval *ev, bool active) {
             IfVal r;
             r.val = (int64_t)tok.int_val;
             if (tok.kind == TOK_CHAR_LIT) {
+                if (tok.int_suffix == 0u && tok.int_val <= 0xffu &&
+                    ev->cpp->target != NULL && ev->cpp->target->char_is_signed) {
+                    r.val = (int64_t)(int8_t)(uint8_t)tok.int_val;
+                }
                 r.is_unsigned = (tok.int_suffix == 2u || tok.int_suffix == 3u) ||
                                 (tok.int_suffix == 1u && ev->cpp->target != NULL &&
                                  !ev->cpp->target->wchar_is_signed);

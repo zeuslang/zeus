@@ -1336,13 +1336,58 @@ static void analyze_func_tags(ScContext *sc, const ScCfg *cfg) {
             } else if (op->kind == SC_OP_SWITCH && op->expr != NULL) {
                 tag_transfer_expr(&tc, &cur, op->expr, false);
                 check_switch_exhaustiveness(&tc, blk, op->expr, op->stmt, op->loc);
-            } else if (op->kind == SC_OP_RETURN && op->expr != NULL) {
-                tag_transfer_expr(&tc, &cur, op->expr, false);
-                check_expr_tagged_written(&tc, &cur, op->expr, op->loc, "cannot return", 0u);
+            } else if (op->kind == SC_OP_RETURN) {
+                if (op->expr != NULL) {
+                    tag_transfer_expr(&tc, &cur, op->expr, false);
+                    check_expr_tagged_written(&tc, &cur, op->expr, op->loc, "cannot return", 0u);
+                }
+                for (uint32_t k = 0u; k < tc.slot_count; k++) {
+                    if (tc.keys[k].is_ptr_root && tc.keys[k].is_param && !cur.slots[k].written) {
+                        const ZeusVar *pv = (tc.keys[k].var_id < cfg->var_count)
+                                                ? cfg->vars[tc.keys[k].var_id] : NULL;
+                        (void)sc_errorf(sc, 40u, op->loc, false,
+                                        "write the matching _When() union member before returning",
+                                        "tagged union parameter '%s' had its tag changed without writing the matching union member",
+                                        (pv != NULL && pv->name.ptr != NULL) ? pv->name.ptr : "");
+                    }
+                }
             }
 
             sc->in_unsafe = su;
             sc->active_unsafe_id = suid;
+        }
+        /* Check implicit void fallthrough exit for modified tagged-union pointer parameters */
+        if (b != cfg->exit_bb) {
+            bool has_ret = false;
+            for (uint32_t oi = 0u; oi < blk->op_count; oi++) {
+                if (blk->ops[oi].kind == SC_OP_RETURN) { has_ret = true; break; }
+            }
+            bool falls_to_exit = false;
+            if (!has_ret) {
+                for (uint32_t ei = 0u; ei < blk->succ_count; ei++) {
+                    if (blk->succs[ei].target == cfg->exit_bb) { falls_to_exit = true; break; }
+                }
+            }
+            if (falls_to_exit) {
+                bool su = sc->in_unsafe;
+                uint32_t suid = sc->active_unsafe_id;
+                if (fn->safec != NULL && fn->safec->is_unsafe) {
+                    sc->in_unsafe = true;
+                    sc->active_unsafe_id = fn->safec->unsafe_region_id;
+                }
+                for (uint32_t k = 0u; k < tc.slot_count; k++) {
+                    if (tc.keys[k].is_ptr_root && tc.keys[k].is_param && !cur.slots[k].written) {
+                        const ZeusVar *pv = (tc.keys[k].var_id < cfg->var_count)
+                                                ? cfg->vars[tc.keys[k].var_id] : NULL;
+                        (void)sc_errorf(sc, 40u, fn->loc, false,
+                                        "write the matching _When() union member before exiting",
+                                        "tagged union parameter '%s' had its tag changed without writing the matching union member",
+                                        (pv != NULL && pv->name.ptr != NULL) ? pv->name.ptr : "");
+                    }
+                }
+                sc->in_unsafe = su;
+                sc->active_unsafe_id = suid;
+            }
         }
     }
 }

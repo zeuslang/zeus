@@ -864,6 +864,19 @@ bool zeus_a64_block_is_frameless_safe(const Arm64FnGen *g, uint32_t bb,
             return false;
         }
         if (ins->op == IR_ARG) { continue; }
+        /* Reject implicit v0..v2 scratch clobbers (IR_POPCNT / FP / SIMD) of deferred FP args */
+        if ((deferred_fp_mask & ((1u << 0u) | (1u << 1u) | (1u << 2u))) != 0u &&
+            (ins->op == IR_POPCNT || ins->op == IR_FCMP || ins->op == IR_VSTORE ||
+             ins->op == IR_FPTOSI || ins->op == IR_FPTOUI ||
+             zeus_ir_type_is_float(ins->type) || zeus_ir_type_is_vec(ins->type) ||
+             (ins->a < fn->inst_count &&
+              (zeus_ir_type_is_float(fn->insts[ins->a].type) ||
+               zeus_ir_type_is_vec(fn->insts[ins->a].type))) ||
+             (ins->b < fn->inst_count &&
+              (zeus_ir_type_is_float(fn->insts[ins->b].type) ||
+               zeus_ir_type_is_vec(fn->insts[ins->b].type))))) {
+            return false;
+        }
         if (ins->type != IR_VOID && zeus_a64_arm64_noop_alias(fn, cur) == cur &&
             !is_remat_const(g, cur) && g->skip_inst[cur] != 1u && g->skip_inst[cur] != 2u) {
             bool fused_cmp = ((ins->op == IR_ICMP || ins->op == IR_FCMP) &&
@@ -872,7 +885,7 @@ bool zeus_a64_block_is_frameless_safe(const Arm64FnGen *g, uint32_t bb,
                               fn->insts[ins->next_inst].a == cur);
             if (!fused_cmp) {
                 int8_t r = val_reg(g, cur);
-                bool fp = zeus_ir_type_is_float(ins->type);
+                bool fp = zeus_ir_type_is_float(ins->type) || zeus_ir_type_is_vec(ins->type);
                 if (r < 0 || zeus_a64_reg_is_callee_saved_arm64(r, fp)) { return false; }
                 if (!fp && (deferred_gp_mask & (1u << (uint32_t)r)) != 0u) { return false; }
                 if (fp && (deferred_fp_mask & (1u << (uint32_t)r)) != 0u) { return false; }
@@ -905,7 +918,7 @@ bool zeus_a64_block_is_frameless_safe(const Arm64FnGen *g, uint32_t bb,
                 }
             }
             int8_t vr = val_reg(g, v);
-            bool vfp = zeus_ir_type_is_float(vi->type);
+            bool vfp = zeus_ir_type_is_float(vi->type) || zeus_ir_type_is_vec(vi->type);
             if (vr < 0 || zeus_a64_reg_is_callee_saved_arm64(vr, vfp)) { return false; }
         }
     }

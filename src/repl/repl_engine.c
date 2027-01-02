@@ -433,6 +433,11 @@ static bool capture_snapshot(const ZeusRepl *r, ReplSnapshot *sn) {
             sn->decls[i].source = zeus_repl_strdup(r->decls[i].source);
             sn->decls[i].is_func = r->decls[i].is_func;
             sn->decls[i].is_type = r->decls[i].is_type;
+            if ((r->decls[i].name != NULL && sn->decls[i].name == NULL) ||
+                (r->decls[i].source != NULL && sn->decls[i].source == NULL)) {
+                free_snapshot(sn);
+                return false;
+            }
         }
     }
     if (r->var_count > 0u) {
@@ -450,7 +455,15 @@ static bool capture_snapshot(const ZeusRepl *r, ReplSnapshot *sn) {
             sn->vars[i].is_result_var = r->vars[i].is_result_var;
             size_t alloc_sz = r->vars[i].size > 16u ? r->vars[i].size : 16u;
             sn->vars[i].storage = (uint8_t *)calloc(1u, alloc_sz);
-            if (sn->vars[i].storage != NULL && r->vars[i].storage != NULL) {
+            if ((r->vars[i].name != NULL && sn->vars[i].name == NULL) ||
+                (r->vars[i].extern_decl != NULL && sn->vars[i].extern_decl == NULL) ||
+                (r->vars[i].type_decl != NULL && sn->vars[i].type_decl == NULL) ||
+                (r->vars[i].source != NULL && sn->vars[i].source == NULL) ||
+                sn->vars[i].storage == NULL) {
+                free_snapshot(sn);
+                return false;
+            }
+            if (r->vars[i].storage != NULL) {
                 memcpy(sn->vars[i].storage, r->vars[i].storage, alloc_sz);
             }
         }
@@ -1344,7 +1357,7 @@ static void relocate_rodata_ptrs(ZeusRepl *r, const ZeusContext *ctx,
                 const uint8_t *nul = (const uint8_t *)memchr(cur, '\0', avail);
                 if (nul != NULL) { copy_len = (size_t)(nul - cur) + 1u; }
             }
-            if (copy_len > 0u && copy_len <= 65536u) {
+            if (copy_len > 0u && copy_len <= 1048576u) {
                 void *np = persist_bytes(r, cur, copy_len);
                 if (np != NULL) { memcpy(bytes, &np, sizeof(np)); }
             }
@@ -1353,13 +1366,13 @@ static void relocate_rodata_ptrs(ZeusRepl *r, const ZeusContext *ctx,
     }
     if (ty->kind == TY_ARRAY && ty->base != NULL && ty->base->size > 0u) {
         uint64_t n = ty->array_len;
-        if (n > 256u) { n = 256u; }
+        if (n > 4096u) { n = 4096u; }
         for (uint64_t i = 0u; i < n; i++) {
             relocate_rodata_ptrs(r, ctx, ty->base, bytes + i * ty->base->size, depth + 1u);
         }
         return;
     }
-    if (ty->kind == TY_STRUCT) {
+    if (ty->kind == TY_STRUCT || ty->kind == TY_UNION) {
         for (const ZeusField *f = ty->fields; f != NULL; f = f->next) {
             if (!f->is_bitfield && f->type != NULL) {
                 relocate_rodata_ptrs(r, ctx, f->type, bytes + f->offset, depth + 1u);

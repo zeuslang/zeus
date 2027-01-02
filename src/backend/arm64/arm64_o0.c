@@ -403,7 +403,9 @@ bool zeus_a64_fast_regalloc_o0(const ZeusIrFunc *fn, const ZeusTarget *target,
                 if (ins->b < ninst) {
                     O0_USE_VAL(ins->b, b);
                 }
-                if ((iop == IR_SELECT || iop == IR_CAS || iop == IR_ATOMIC_CAS16 || iop == IR_CPUID) && ins->c < ninst) {
+                if ((iop == IR_SELECT || iop == IR_VSELECT || iop == IR_CAS ||
+                     iop == IR_ATOMIC_CAS16 || iop == IR_CPUID ||
+                     iop == IR_VSHA256 || iop == IR_VNEON) && ins->c < ninst) {
                     O0_USE_VAL(ins->c, b);
                 }
             }

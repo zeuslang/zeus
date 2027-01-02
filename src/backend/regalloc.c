@@ -1752,6 +1752,13 @@ static bool regalloc_run(const ZeusIrFunc *fn, RaArch arch, const ZeusTarget *ta
                             p_used_after = true;
                             break;
                         }
+                        if (ti->call_ret_ptr != ZEUS_IR_NONE) {
+                            uint32_t rp = ti->call_ret_ptr < ninst ? alias[ti->call_ret_ptr] : ti->call_ret_ptr;
+                            if (rp < ninst && coalesce_root(coalesced_to, rp) == root) {
+                                p_used_after = true;
+                                break;
+                            }
+                        }
                         for (uint32_t ai = 0u; ai < ti->arg_count; ai++) {
                             uint32_t av_raw = fn->arg_pool[ti->arg_start + ai];
                             uint32_t av = av_raw < ninst ? alias[av_raw] : av_raw;
