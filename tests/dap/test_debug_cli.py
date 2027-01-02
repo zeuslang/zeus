@@ -455,7 +455,12 @@ int main(void) {
     # On macOS / Linux, also test host compiler -O2 -g -fomit-frame-pointer (.eh_frame CFI!)
     if platform.system() in ("Darwin", "Linux"):
         exe_cc = os.path.join(td, "o2_cc")
-        subprocess.run(["cc", "-O2", "-g", "-fomit-frame-pointer", src, "-o", exe_cc], check=True)
+        cc_cmd = ["cc", "-O2", "-g", "-fomit-frame-pointer"]
+        if platform.system() == "Darwin":
+            # Keep DWARF .eh_frame FDEs so Apple ld_prime does not strip them to __unwind_info
+            cc_cmd.append("-Wl,-no_compact_unwind")
+        cc_cmd.extend([src, "-o", exe_cc])
+        subprocess.run(cc_cmd, check=True)
         res2 = run_zdb(
             zeus_bin,
             [exe_cc],
