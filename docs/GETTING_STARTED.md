@@ -275,7 +275,7 @@ See [docs/SAFE_C_EXTENSION.md](SAFE_C_EXTENSION.md) for the complete Safe C 2.0 
 
 ## 4. Zero-SDK Cross-Compilation (`--target` & `--sysroot=auto`)
 
-Zeus ships built-in Mach-O, ELF64, PE32+, and WASM linkers. Paired with `zeus-sysroot` (auto-discovered from `ZEUS_SYSROOT`, `../zeus-sysroot`, or `~/.cache/zeus/sysroot`), you can compile and link executables for any supported OS and CPU from a single host without foreign SDKs.
+Zeus ships built-in Mach-O, ELF64, PE32+, and WASM linkers. Paired with `zeus_sysroot` (bundled under `lib/zeus/sysroot/` in release archives, or auto-discovered from `ZEUS_SYSROOT`, `../zeus_sysroot`, or `~/.cache/zeus/sysroot`), you can compile and link executables for any supported OS and CPU from a single host without foreign SDKs.
 
 ### Supported Target Triples
 
@@ -309,11 +309,11 @@ The SHA-256 key hashes the Zeus compiler version, target triple, glibc version c
 
 ### Browser / Node.js Build via Emscripten (`make wasm`)
 
-All 107 Zeus library and CLI translation units compile under `emcc` with `-std=c11 -Wall -Wextra -Werror -Wpedantic`:
+All 104 Zeus library and CLI translation units compile under `emcc` with `-std=c11 -Wall -Wextra -Werror -Wpedantic`:
 
 ```bash
-# Produces build/wasm/libzeus.a, build/wasm/zeus.js (82 KiB), build/wasm/zeus.wasm (3.0 MiB)
-# and runs the automated Node.js smoke test (wasm32 compile+exec, ELF/Mach-O/COFF/RV64 objs, -run-interp, Safe C)
+# Produces build/wasm/libzeus.a, build/wasm/libzeus_interp.a, build/wasm/libzeus_vm.a,
+# build/wasm/zeus.js, and build/wasm/zeus.wasm (~3.0 MiB), and runs the automated Node.js smoke test
 JOBS=8 make wasm
 
 # Emit an ES6 module instead of CommonJS/UMD
@@ -333,7 +333,7 @@ const wasmBytes = zeus.FS.readFile('/hello.wasm');
 
 ### Direct Self-Hosting via `zeus --target=wasm32` (`make test-wasm-selfhost`)
 
-Zeus can also compile all 96 `libzeus` C11 modules directly to standalone WASI Preview 1 WebAssembly using `zeus --target=wasm32 -O2`:
+Zeus can also compile all 93 `libzeus` C11 modules directly to standalone WASI Preview 1 WebAssembly using `zeus --target=wasm32 -O2`:
 
 ```bash
 make test-wasm-selfhost
@@ -341,11 +341,11 @@ make test-wasm-selfhost
 
 This builds and executes two live WASI modules on `wasmtime`:
 1. `build/wasm/selfhost/core_fe.wasm` (16 TUs: `src/core/*.c` + `src/frontend/*.c` with `--verify-ir`) — preprocesses & parses C11 code with embedded `<stdint.h>` inside WASM32.
-2. `build/wasm/selfhost/libzeus_self.wasm` (all 96 `LIB_SRCS` TUs) — compiles & executes Safe C code (`sum_sq(10) == 385`) and rejects a Safe C `_Nullable` dereference with `[SC...]` inside self-hosted WebAssembly.
+2. `build/wasm/selfhost/libzeus_self.wasm` (all 93 `LIB_SRCS` TUs) — compiles & executes Safe C code (`sum_sq(10) == 385`) and rejects a Safe C `_Nullable` dereference with `[SC...]` inside self-hosted WebAssembly.
 
 #### Remaining WASI P1 Self-Hosting Gaps for the Full CLI Driver
 
-All host-OS guards inside `libzeus` are isolated cleanly in `src/core/os.c`. Compiling the remaining 6 host-tooling CLI files (`CLI_SRCS`) directly to standalone WASI Preview 1 (without Emscripten) currently depends on adding WASI shims in `include/zeus_wasi/` for:
+All host-OS guards inside `libzeus` are isolated cleanly in `src/core/os.c`. Compiling the remaining 11 host-tooling CLI files (`CLI_SRCS`) directly to standalone WASI Preview 1 (without Emscripten) currently depends on adding WASI shims in `include/zeus_wasi/` for:
 - **WASI Preview 1 file I/O** (`path_open`, `fd_seek`, `fd_read`, `fd_write`, `path_unlink_file`) in `include/zeus_wasi/wasi_libc.c` (`fopen`/`fread`/`fwrite`/`fseek` are currently stubbed; `stdin`/`stdout`/`stderr` and in-memory `zeus_compile_string` work today).
 - **CLI host headers** (`<pthread.h>` in `src/main.c` for `-j` parallel builds; `<sys/stat.h>` / `<sys/ioctl.h>` / `<termios.h>` in `src/repl/repl_{history,tui}.c`; `<dirent.h>` in `src/lsp/lsp_{index,server}.c`; `<arpa/inet.h>` / `<sys/wait.h>` / `ptrace` in `src/dap/dbg_target.c`).
 

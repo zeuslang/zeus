@@ -3417,7 +3417,7 @@ static void dbm_transfer_expr(DbmEnv *env, DbmMatrix *m, const ZeusExpr *e, bool
                             !dbm_verify_pre_expr(m, env, it->expr,
                                                  (const ZeusExpr *const *)e->call.args,
                                                  e->call.arg_count)) {
-                            (void)sc_errorf(env->sc, 30u, e->loc, false,
+                            (void)sc_errorf(env->sc, 54u, e->loc, false,
                                             "check the precondition before calling the callee or propagate it via _Pre()",
                                             "cannot prove _Pre() precondition of '%s' at call site",
                                             cf->name.ptr != NULL ? cf->name.ptr : "");
@@ -3824,6 +3824,10 @@ static void collect_post_param_refs(const ZeusExpr *e, uint8_t *used, uint32_t p
             collect_post_param_refs(e->ternary.then_expr, used, param_count);
             collect_post_param_refs(e->ternary.else_expr, used, param_count);
             break;
+        case EXPR_COMMA:
+            collect_post_param_refs(e->comma.lhs, used, param_count);
+            collect_post_param_refs(e->comma.rhs, used, param_count);
+            break;
         case EXPR_MEMBER:
             collect_post_param_refs(e->member.base, used, param_count);
             break;
@@ -4046,6 +4050,28 @@ static void check_post_param_mut_stmt(ScContext *sc, const ZeusFunc *fn, const Z
             break;
         case STMT_RETURN:
             check_post_param_mut_expr(sc, fn, s->ret.value, used, clobbered, param_count);
+            break;
+        case STMT_ASM_CPUID:
+            if (s->asm_cpuid != NULL) {
+                const ZeusExpr *outs[4] = {
+                    s->asm_cpuid->out_eax, s->asm_cpuid->out_ebx,
+                    s->asm_cpuid->out_ecx, s->asm_cpuid->out_edx
+                };
+                for (uint32_t oi = 0u; oi < 4u; oi++) {
+                    const ZeusVar *pv = unwrap_param_lvalue(outs[oi]);
+                    if (pv != NULL && pv->param_idx < param_count && used[pv->param_idx] != 0u) {
+                        clobbered[pv->param_idx] = 1u;
+                        (void)sc_errorf(sc, 54u, outs[oi]->loc, false,
+                                        "copy the parameter to a local variable instead of modifying it; callers read _Post() using the argument value they passed",
+                                        "parameter '%s' is referenced in _Post() of '%s' and cannot be modified",
+                                        pv->name.ptr != NULL ? pv->name.ptr : "",
+                                        fn->name.ptr != NULL ? fn->name.ptr : "");
+                    }
+                    check_post_param_mut_expr(sc, fn, outs[oi], used, clobbered, param_count);
+                }
+                check_post_param_mut_expr(sc, fn, s->asm_cpuid->in_eax, used, clobbered, param_count);
+                check_post_param_mut_expr(sc, fn, s->asm_cpuid->in_ecx, used, clobbered, param_count);
+            }
             break;
         default:
             break;

@@ -11,8 +11,8 @@ extern "C" {
 
 #define ZEUS_VERSION_MAJOR 0
 #define ZEUS_VERSION_MINOR 1
-#define ZEUS_VERSION_PATCH 0
-#define ZEUS_VERSION_STRING "0.1.0"
+#define ZEUS_VERSION_PATCH 1
+#define ZEUS_VERSION_STRING "0.1.1"
 
 typedef struct ZeusContext ZeusContext;
 

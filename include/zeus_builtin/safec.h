@@ -73,7 +73,10 @@
 /* ---------- Ownership & Lifetimes ---------- */
 #define _Owned _Owned
 #define _Owned_handle(dtor, sentinel) _Owned(dtor, sentinel)
-#define _Owned_by(f) [[clang::annotate_type("safec_owned_by", #f)]]
+#define __ZEUS_SC_OWNED_BY_1(f) [[clang::annotate_type("safec_owned_by", #f)]]
+#define __ZEUS_SC_OWNED_BY_2(dtor, sentinel) _Owned(dtor, sentinel)
+#define __ZEUS_SC_OWNED_BY_PICK(_1, _2, NAME, ...) NAME
+#define _Owned_by(...) __ZEUS_SC_OWNED_BY_PICK(__VA_ARGS__, __ZEUS_SC_OWNED_BY_2, __ZEUS_SC_OWNED_BY_1, 0)(__VA_ARGS__)
 #define _Take(lv) __builtin_safec_take(lv)
 #define _Take_handle(lv, sentinel) _Take(lv)
 #define _Empties [[clang::annotate_type("safec_empties")]]
@@ -224,7 +227,7 @@
 
 #define _Owned
 #define _Owned_handle(dtor, sentinel)
-#define _Owned_by(f)
+#define _Owned_by(...)
 #if defined(__ZEUS__)
 #define _Take(lv) __builtin_safec_take(lv)
 #endif

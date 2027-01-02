@@ -1144,7 +1144,8 @@ static ZeusType *parse_struct_or_union(Parser *p, bool is_union) {
                     safec_apply_attrs_to_type(p, f->type, &fattrs.sc);
                 }
                 safec_apply_attrs_to_decl(p, &f->safec, &fattrs.sc, floc, st_origin);
-                if ((st_origin & (ZEUS_FILE_SYSTEM | ZEUS_FILE_LEGACY)) == 0u &&
+                if (p->safec_mode &&
+                    (st_origin & (ZEUS_FILE_SYSTEM | ZEUS_FILE_LEGACY)) == 0u &&
                     !fattrs.sc.is_unsafe && !pre_a.sc.is_unsafe &&
                     (fattrs.sc.acquired_before_locks != NULL ||
                      fattrs.sc.acquired_after_locks != NULL)) {

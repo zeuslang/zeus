@@ -46,6 +46,8 @@ if [[ -z "${SYSROOT_DIR}" ]]; then
         SYSROOT_DIR="$(cd "${ROOT}/../zeus_sysroot" && pwd)"
     elif [[ -f "${ROOT}/../zeus-sysroot/rt/zeus_rt.c" ]]; then
         SYSROOT_DIR="$(cd "${ROOT}/../zeus-sysroot" && pwd)"
+    elif [[ -f "${ROOT}/zeus_sysroot/rt/zeus_rt.c" ]]; then
+        SYSROOT_DIR="${ROOT}/zeus_sysroot"
     fi
 fi
 if [[ "${REQUIRE_SYSROOT}" == "1" ]] && [[ -z "${SYSROOT_DIR}" || ! -f "${SYSROOT_DIR}/rt/zeus_rt.c" ]]; then
@@ -462,6 +464,7 @@ fi
 
 # Package release .zip archive
 mkdir -p "${DIST_DIR}"
+DIST_DIR="$(cd "${DIST_DIR}" && pwd)"
 PKG_NAME="zeus-${VERSION}-${TARGET_NAME}"
 STAGE_PKG="${WORK_ROOT}/${PKG_NAME}"
 mkdir -p "${STAGE_PKG}/bin" "${STAGE_PKG}/lib" "${STAGE_PKG}/include/zeus_builtin" "${STAGE_PKG}/share/man/man1"

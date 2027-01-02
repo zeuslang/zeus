@@ -3376,7 +3376,7 @@ static bool alloc_wasm_locals(WasmFnGen *g, const uint32_t *val_idx, uint32_t nv
                  * so extend operand live ranges to dpos so they never share a local with cur! */
                 uint32_t op_upos = (ins->op == IR_CAS || ins->op == IR_ATOMIC_RMW) ? dpos : upos;
                 wasm_mark_leaf_uses(fn, g->is_inline, val_idx, ins->a, op_upos, bu, bd, iv_start, iv_end, 0u);
-                if (ins->op != IR_LOAD && ins->op != IR_ATOMIC_LOAD && ins->op != IR_COPY &&
+                if (ins->op != IR_LOAD && ins->op != IR_ATOMIC_LOAD && ins->op != IR_GS_LOAD && ins->op != IR_COPY &&
                     ins->op != IR_NEG && ins->op != IR_NOT && ins->op != IR_FNEG &&
                     ins->op != IR_SEXT && ins->op != IR_ZEXT && ins->op != IR_TRUNC &&
                     ins->op != IR_FEXT && ins->op != IR_FTRUNC && ins->op != IR_SITOFP &&

@@ -61,10 +61,28 @@ jobs:
           fi
           # Pin sysroot_ref to an exact commit SHA so all matrix jobs bundle the identical sysroot
           if [[ ! "${SYSROOT_REF}" =~ ^[0-9a-f]{40}$ ]]; then
-            RESOLVED_SR="$(git ls-remote https://github.com/zeuslang/zeus_sysroot.git "${SYSROOT_REF}" | awk 'NR==1{print $1}')"
-            if [[ -n "${RESOLVED_SR}" ]]; then
-              SYSROOT_REF="${RESOLVED_SR}"
+            SR_URL="https://github.com/zeuslang/zeus_sysroot.git"
+            if [[ "${SYSROOT_REF}" == "HEAD" ]]; then
+              RESOLVED_SR="$(git ls-remote "${SR_URL}" HEAD | awk '$2=="HEAD"{print $1; exit}')"
+            else
+              RESOLVED_SR="$(git ls-remote "${SR_URL}" \
+                "refs/heads/${SYSROOT_REF}" \
+                "refs/tags/${SYSROOT_REF}^{}" \
+                "refs/tags/${SYSROOT_REF}" | awk -v ref="${SYSROOT_REF}" '
+                $2 == "refs/heads/" ref { head = $1 }
+                $2 == "refs/tags/" ref "^{}" { peeled = $1 }
+                $2 == "refs/tags/" ref { tag = $1 }
+                END {
+                  if (head != "") print head;
+                  else if (peeled != "") print peeled;
+                  else if (tag != "") print tag;
+                }')"
             fi
+            if [[ -z "${RESOLVED_SR}" ]]; then
+              echo "ERROR: could not resolve zeus_sysroot ref '${SYSROOT_REF}' to a commit SHA." >&2
+              exit 1
+            fi
+            SYSROOT_REF="${RESOLVED_SR}"
           fi
           echo "version=${VER}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"

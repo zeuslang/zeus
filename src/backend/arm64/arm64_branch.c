@@ -761,6 +761,8 @@ bool zeus_a64_emit_inst_full(Arm64FnGen *g, uint32_t b, uint32_t cur,
         case IR_ATOMIC_STORE16:
         case IR_ATOMIC_CAS16:
         case IR_FENCE:
+        case IR_CPUID:
+        case IR_GS_LOAD:
         case IR_DYN_ALLOCA:
             return zeus_a64_emit_inst_copy_select(g, b, cur);
         case IR_CONST_I:

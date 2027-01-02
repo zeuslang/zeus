@@ -57,10 +57,13 @@ if ([string]::IsNullOrWhiteSpace($DistDir)) {
 if ([string]::IsNullOrWhiteSpace($SysrootDir)) {
     $cand1 = Join-Path (Split-Path -Parent $Root) "zeus_sysroot"
     $cand2 = Join-Path (Split-Path -Parent $Root) "zeus-sysroot"
+    $cand3 = Join-Path $Root "zeus_sysroot"
     if (Test-Path (Join-Path $cand1 "rt/zeus_rt.c")) {
         $SysrootDir = $cand1
     } elseif (Test-Path (Join-Path $cand2 "rt/zeus_rt.c")) {
         $SysrootDir = $cand2
+    } elseif (Test-Path (Join-Path $cand3 "rt/zeus_rt.c")) {
+        $SysrootDir = $cand3
     }
 }
 if ($RequireSysroot -and ([string]::IsNullOrWhiteSpace($SysrootDir) -or -not (Test-Path (Join-Path $SysrootDir "rt/zeus_rt.c")))) {
@@ -415,6 +418,7 @@ int f(int *_Nullable p) { return *p; }
     }
 
     New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
+    $DistDir = (Resolve-Path $DistDir).Path
     $PkgName = "zeus-$Version-$TargetName"
     $StagePkg = Join-Path $WorkRoot $PkgName
     New-Item -ItemType Directory -Force -Path (Join-Path $StagePkg "bin"), (Join-Path $StagePkg "lib"), (Join-Path $StagePkg "include/zeus_builtin"), (Join-Path $StagePkg "share/man/man1") | Out-Null

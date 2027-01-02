@@ -380,7 +380,9 @@ static bool cpp_has_attribute_name(const char *raw) {
         "counted_by", "counted_by_or_null", "sized_by", "sized_by_or_null",
         "ended_by", "null_terminated", "capability", "guarded_by", "pt_guarded_by",
         "requires_capability", "acquire_capability", "release_capability",
-        "callback", "safec_pre", "safec_when", "transparent_union"
+        "locks_excluded", "acquired_before", "acquired_after",
+        "callback", "safec_pre", "safec_post", "safec_when", "safec_lock_rank",
+        "require_explicit_initialization", "transparent_union"
     };
     for (size_t i = 0u; i < ZEUS_ARRAY_LEN(k_attrs); i++) {
         if (strlen(k_attrs[i]) == len && memcmp(raw, k_attrs[i], len) == 0) {

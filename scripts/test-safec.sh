@@ -1847,7 +1847,8 @@ import re, sys
 hdr = open(sys.argv[1]).read()
 src = open(sys.argv[2]).read()
 macros = set(re.findall(r'^#define\s+([A-Za-z_][A-Za-z0-9_]*)', hdr, re.M))
-macros -= {"ZEUS_SAFEC_H", "__NO_CTYPE", "__NO_INLINE__"}
+macros -= {"ZEUS_SAFEC_H", "__NO_CTYPE", "__NO_INLINE__",
+           "__ZEUS_SC_OWNED_BY_1", "__ZEUS_SC_OWNED_BY_2", "__ZEUS_SC_OWNED_BY_PICK"}
 missing = sorted(m for m in macros if not re.search(rf'\b{re.escape(m)}\b', src))
 if missing:
     raise SystemExit(f"safec.h macros missing from strict C11 erasure test: {missing}")

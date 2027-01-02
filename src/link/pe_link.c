@@ -3376,7 +3376,7 @@ bool zeus_link_pe(const ZeusPeLinkOptions *opts, ZeusDiagList *diags) {
     }
 
     /* 4. Compute PE32+ RVA & File Layout */
-    const ZeusObjImage *in_mem_unwind = (opts->in_mem_obj_count == 1u && opts->input_path_count == 0u &&
+    const ZeusObjImage *in_mem_unwind = (opts->in_mem_obj_count == 1u &&
                                         lk.pdata.len == 0u && opts->in_mem_objs[0]->func_count > 0u)
                                            ? opts->in_mem_objs[0] : NULL;
     uint32_t in_mem_xdata_off = 0u;

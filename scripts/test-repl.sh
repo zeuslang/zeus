@@ -39,12 +39,12 @@ fi
 ASAN_OPTIONS="abort_on_error=1:halt_on_error=1" "${ROOT}/build/repl_test/test_repl_engine_san"
 
 echo "[test-repl] 3/4 Running piped non-TTY & one-shot -e CLI tests..."
-PIPE_OUT="$(printf 'int x = 21;\nx * 2\n' | "${ROOT}/build/debug/zeus" repl --no-init)"
+PIPE_OUT="$(printf 'int x = 21;\nx * 2\n' | "${ROOT}/build/debug/zeus" --repl --no-init)"
 if [ "${PIPE_OUT}" != "42" ]; then
     echo "[test-repl] FAIL: piped mode expected '42', got '${PIPE_OUT}'" >&2
     exit 1
 fi
-EVAL_OUT="$("${ROOT}/build/debug/zeus" repl --no-init -e 'int a = 7;' -e 'a * 6')"
+EVAL_OUT="$("${ROOT}/build/debug/zeus" --repl --no-init -e 'int a = 7;' -e 'a * 6')"
 if [ "${EVAL_OUT}" != "42" ]; then
     echo "[test-repl] FAIL: -e mode expected '42', got '${EVAL_OUT}'" >&2
     exit 1
@@ -65,7 +65,7 @@ struct Hero h = { 0, 25, 0 };
 int counter = 0;
 int step(void) { counter += 100; return counter + h.hp + h.mp + h.shield; }
 EOF
-RELOAD_OUT="$("${ROOT}/build/debug/zeus" repl --no-init \
+RELOAD_OUT="$("${ROOT}/build/debug/zeus" --repl --no-init \
     -e ":load ${RELOAD_FILE}" \
     -e "step()" \
     -e "step()" \

@@ -223,8 +223,17 @@ typedef struct InlineMapEntry {
     bool is_sroa_cand;
     bool has_calls;
     bool has_non_tail_calls;
+    bool adds_alloca;
     uint8_t mem_flags; /* bit2=call, bit3=store/alloca, bit4=load, bit5=i8/i32 load */
 } InlineMapEntry;
+
+static bool inline_callee_adds_alloca(const ZeusIrFunc *f, bool has_alloca) {
+    if (has_alloca) { return true; }
+    for (uint32_t pi = 0u; pi < f->param_count; pi++) {
+        if (f->param_abis[pi].kind != ABI_SCALAR) { return true; }
+    }
+    return false;
+}
 
 static uint32_t resolve_inline_rep(const uint32_t *rep_map, uint32_t rep_cap, uint32_t v) {
     for (uint32_t guard = 0u; guard < 64u && v < rep_cap; guard++) {
@@ -550,6 +559,7 @@ bool zeus_opt_pass_inline_module(ZeusIrModule *mod, ZeusArena *ar, int max_round
         bool has_alloca = tab[i].is_duo;
         bool rets_le12 = tab[i].is_single;
         bool rets_le6 = tab[i].is_small;
+        tab[i].adds_alloca = inline_callee_adds_alloca(f, has_alloca);
         if (!f->is_static) {
             if (opt_size && (f->block_count != 1u || cost > 6u || has_alloca || has_calls)) {
                 tab[i].fn = NULL;
@@ -681,6 +691,7 @@ bool zeus_opt_pass_inline_module(ZeusIrModule *mod, ZeusArena *ar, int max_round
                     continue;
                 }
                 bool single = (ent->call_count == 1u);
+                ent->adds_alloca = inline_callee_adds_alloca(f, has_alloca);
                 if (opt_size) {
                     bool tiny_sz = (!has_alloca && !has_calls && f->block_count == 1u &&
                                     cost <= 6u && f->inst_count <= 20u);
@@ -764,6 +775,7 @@ bool zeus_opt_pass_inline_module(ZeusIrModule *mod, ZeusArena *ar, int max_round
                 tab[i].cost = cost;
                 tab[i].orig_inst_count = f->inst_count;
                 tab[i].has_calls = has_calls;
+                tab[i].adds_alloca = inline_callee_adds_alloca(f, has_alloca);
                 tab[i].mem_flags = mem_flags;
                 if (!f->is_static) {
                     if (hot_bbs > 16u || rets > 8u || cost > 48u || has_alloca || has_calls) {
@@ -866,6 +878,13 @@ bool zeus_opt_pass_inline_module(ZeusIrModule *mod, ZeusArena *ar, int max_round
                  * preserving 100% frameless fast paths & zero-frame `b` tail calls! */
                 bool is_tail_call_site = is_tail_call_in_fn(caller, cur, rep_map, rep_cap);
                 if (is_tail_call_site && ent->has_non_tail_calls) {
+                    cur = next;
+                    continue;
+                }
+                /* Large computed-goto dispatch loops (has_indirect_br) cannot run SROA or
+                 * disjoint-scope stack-slot coloring; skip inlining callees that add new
+                 * stack allocas so recursive VM frames (e.g. QuickJS JS_CallInternal) stay compact. */
+                if (caller->has_indirect_br && caller->block_count >= 64u && ent->adds_alloca) {
                     cur = next;
                     continue;
                 }

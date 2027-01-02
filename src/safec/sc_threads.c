@@ -301,16 +301,22 @@ static bool lock_is_builtin_release(const char *cname) {
            strcmp(cname, "os_unfair_lock_unlock") == 0;
 }
 
-static bool lock_is_thread_spawn(const ZeusFunc *cf) {
-    if (cf == NULL || cf->name.ptr == NULL) { return false; }
+static int32_t lock_thread_spawn_entry_arg(const ZeusFunc *cf) {
+    if (cf == NULL || cf->name.ptr == NULL) { return -1; }
+    if (!sc_func_is_system_or_legacy(cf) && cf->is_defined) { return -1; }
     const char *n = cf->name.ptr;
-    return strcmp(n, "pthread_create") == 0 || strcmp(n, "thrd_create") == 0;
+    if (strcmp(n, "pthread_create") == 0) { return 2; }
+    if (strcmp(n, "thrd_create") == 0) { return 1; }
+    return -1;
 }
 
-static bool lock_calls_at_once(const ZeusFunc *cf) {
+static bool lock_arg_is_at_once(const ZeusFunc *cf, uint32_t arg_idx) {
     if (cf == NULL) { return false; }
-    if (cf->safec != NULL && (cf->safec->is_unsafe || cf->safec->has_callback)) {
-        return true;
+    if (cf->safec != NULL) {
+        if (cf->safec->is_unsafe) { return true; }
+        if (cf->safec->has_callback) {
+            return cf->safec->callback_fn_idx == 0u || (arg_idx + 1u == cf->safec->callback_fn_idx);
+        }
     }
     if (sc_func_is_system_or_legacy(cf) && cf->name.ptr != NULL) {
         const char *n = cf->name.ptr;
@@ -486,10 +492,11 @@ static void lock_walk_expr(ZeusArena *arena, const ZeusFunc *cur_fn, LockFuncBod
                         glset_add(arena, &b->takes, lk.global);
                     }
                 }
-                bool at_once = lock_calls_at_once(cf);
-                bool is_spawn = lock_is_thread_spawn(cf);
+                int32_t spawn_arg = lock_thread_spawn_entry_arg(cf);
                 for (uint32_t i = 0u; i < e->call.arg_count; i++) {
-                    const ZeusFunc *af = (at_once || is_spawn) ? unwrap_func_ref(e->call.args[i]) : NULL;
+                    bool at_once = lock_arg_is_at_once(cf, i);
+                    bool is_spawn_entry = (spawn_arg >= 0 && i == (uint32_t)spawn_arg);
+                    const ZeusFunc *af = (at_once || is_spawn_entry) ? unwrap_func_ref(e->call.args[i]) : NULL;
                     if (af != NULL) {
                         if (at_once) {
                             lock_body_add_call(arena, b, af);
@@ -610,6 +617,16 @@ static void lock_walk_stmt(ZeusArena *arena, const ZeusFunc *cur_fn, LockFuncBod
             break;
         case STMT_RETURN:
             lock_walk_expr(arena, cur_fn, b, s->ret.value, u, uid);
+            break;
+        case STMT_ASM_CPUID:
+            if (s->asm_cpuid != NULL) {
+                lock_walk_expr(arena, cur_fn, b, s->asm_cpuid->in_eax, u, uid);
+                lock_walk_expr(arena, cur_fn, b, s->asm_cpuid->in_ecx, u, uid);
+                lock_walk_expr(arena, cur_fn, b, s->asm_cpuid->out_eax, u, uid);
+                lock_walk_expr(arena, cur_fn, b, s->asm_cpuid->out_ebx, u, uid);
+                lock_walk_expr(arena, cur_fn, b, s->asm_cpuid->out_ecx, u, uid);
+                lock_walk_expr(arena, cur_fn, b, s->asm_cpuid->out_edx, u, uid);
+            }
             break;
         default:
             break;
@@ -2451,22 +2468,21 @@ static void thread_transfer_expr(const ThreadCtx *tc, LockBlockState *st, const 
                         }
                     }
                 }
-                if (lock_calls_at_once(cf)) {
-                    for (uint32_t ai = 0u; ai < e->call.arg_count; ai++) {
-                        const ZeusFunc *af = unwrap_func_ref(e->call.args[ai]);
-                        if (af == NULL) { continue; }
-                        const GlobalLockSet *atakes = lock_order_takes(tc->lock_order, af);
-                        bool af_has_acq = (af->safec != NULL && af->safec->acquires_locks != NULL);
-                        if (((atakes != NULL && atakes->count > 0u) || af_has_acq) &&
-                            cf->safec != NULL && cf->safec->is_unsafe) {
-                            sc_mark_unsafe_used(tc->sc, cf->safec->unsafe_region_id);
-                        }
-                        if (atakes == NULL) { continue; }
-                        for (uint32_t ti = 0u; ti < atakes->count; ti++) {
-                            if (!check_lock_order_global(tc, st, atakes->items[ti], e->loc,
-                                                         af->name.ptr != NULL ? af->name.ptr : "")) {
-                                break;
-                            }
+                for (uint32_t ai = 0u; ai < e->call.arg_count; ai++) {
+                    if (!lock_arg_is_at_once(cf, ai)) { continue; }
+                    const ZeusFunc *af = unwrap_func_ref(e->call.args[ai]);
+                    if (af == NULL) { continue; }
+                    const GlobalLockSet *atakes = lock_order_takes(tc->lock_order, af);
+                    bool af_has_acq = (af->safec != NULL && af->safec->acquires_locks != NULL);
+                    if (((atakes != NULL && atakes->count > 0u) || af_has_acq) &&
+                        cf->safec != NULL && cf->safec->is_unsafe) {
+                        sc_mark_unsafe_used(tc->sc, cf->safec->unsafe_region_id);
+                    }
+                    if (atakes == NULL) { continue; }
+                    for (uint32_t ti = 0u; ti < atakes->count; ti++) {
+                        if (!check_lock_order_global(tc, st, atakes->items[ti], e->loc,
+                                                     af->name.ptr != NULL ? af->name.ptr : "")) {
+                            break;
                         }
                     }
                 }

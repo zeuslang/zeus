@@ -663,6 +663,7 @@ bool zeus_opt_pass_sink_local_pure(ZeusIrFunc *fn, ZeusArena *ar) {
                 case IR_ATOMIC_STORE16:
                 case IR_ATOMIC_CAS16:
                 case IR_CPUID:
+                case IR_GS_LOAD:
                     cands[0] = ins->a;
                     ncand = 1u;
                     break;

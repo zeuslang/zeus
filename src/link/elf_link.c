@@ -2907,7 +2907,7 @@ bool zeus_link_elf(const ZeusElfLinkOptions *opts, ZeusDiagList *diags) {
     uint64_t rodata_off = cur;
     cur += lk.rodata.len;
 
-    const ZeusObjImage *dbg_obj = (opts->in_mem_obj_count == 1u && opts->input_path_count == 0u)
+    const ZeusObjImage *dbg_obj = (opts->in_mem_obj_count == 1u)
                                      ? opts->in_mem_objs[0] : NULL;
     uint64_t eh_off = 0u;
     if (dbg_obj != NULL && dbg_obj->func_count > 0u) {

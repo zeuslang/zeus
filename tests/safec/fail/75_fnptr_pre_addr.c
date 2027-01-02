@@ -1,4 +1,4 @@
-/* EXPECT: [SC0132] */
+/* EXPECT: [SC0054] */
 static int checked_get(const int *__counted_by(n) a, int n, int i) _Pre(0 <= i && i < n) {
     return a[i];
 }

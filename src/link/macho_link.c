@@ -3676,7 +3676,7 @@ bool zeus_link_macho(const ZeusMachoLinkOptions *opts, ZeusDiagList *diags) {
     }
 
     /* 3. Compute exact load command sizes and page-aligned segment layout */
-    const ZeusObjImage *dbg_obj = (opts->in_mem_obj_count == 1u && opts->input_path_count == 0u)
+    const ZeusObjImage *dbg_obj = (opts->in_mem_obj_count == 1u)
                                      ? opts->in_mem_objs[0] : NULL;
     if (dbg_obj != NULL && dbg_obj->func_count > 0u) {
         if (!zeus_dwarf_build_eh_frame(dbg_obj, 0u, 0u, false, &eh_buf, NULL)) { goto cleanup; }

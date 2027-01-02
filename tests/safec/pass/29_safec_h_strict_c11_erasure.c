@@ -99,6 +99,7 @@ static void close_res_handle(int h) {
 }
 
 typedef _Owned_handle(close_res_handle, -1) int ResHandle;
+typedef int _Owned_by(close_res_handle, -1) ResHandleBy;
 
 typedef struct OwnedBox {
     int *_Owned _Nullable ptr;
@@ -168,6 +169,10 @@ static int exercise_ownership(void) {
     ResHandle rh = 9;
     acc += rh;
     close_res_handle(_Take(rh));
+
+    ResHandleBy rh2 = 4;
+    acc += rh2;
+    close_res_handle(_Take_handle(rh2, -1));
 
     HandleBox hb = { 11 };
     acc += hb.fd;

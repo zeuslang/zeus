@@ -2839,6 +2839,38 @@ static void eval_own_init(OwnCtx *oc, OwnState *s, const ZeusInit *init,
                     }
                 }
             }
+        } else if (sc_type_is_owned_handle(dst_ty)) {
+            int32_t bit = -1;
+            bool in_sym = false;
+            if (root_agg_ty != NULL) {
+                (void)type_owned_mask_ex(NULL, root_agg_ty, base_off, true, &bit, NULL, &in_sym);
+            }
+            if (!in_sym && bit >= 0 && (uint32_t)bit < SC_OWN_SANITY_MAX_FIELDS &&
+                io_empty_bits != NULL &&
+                !fbits_test(io_empty_bits, (uint32_t)bit) && oc->emit_diags) {
+                (void)sc_error(oc->sc, 4u, init->loc, false,
+                               "duplicate initializer overwrites a live _Owned handle field",
+                               "initialize each _Owned handle field at most once");
+            }
+            bool is_sent = expr_is_owned_sentinel(init->expr, dst_ty) ||
+                           (rv.is_null && dst_ty->safec->owned_sentinel == 0);
+            if (!is_sent) {
+                if (rv.kind == OWN_OWN && oc->emit_diags &&
+                    !families_match(type_owned_family(dst_ty), rv.maker)) {
+                    (void)sc_errorf(oc->sc, 2u, init->loc, false,
+                                    "match _Owned(dtor, sentinel) destructor between source and destination",
+                                    "handle destructor mismatch initializing _Owned handle field");
+                }
+                if (rv.kind != OWN_DEAD && bit >= 0 && io_empty_bits != NULL) {
+                    fbits_clr(oc->sc->arena, io_empty_bits, (uint32_t)bit);
+                }
+            } else if (!in_sym && bit >= 0 && io_empty_bits != NULL) {
+                fbits_set(oc->sc->arena, io_empty_bits, (uint32_t)bit);
+            }
+        } else if (rv.kind == OWN_OWN && !rv.is_null && oc->emit_diags) {
+            (void)sc_error(oc->sc, 4u, init->loc, false,
+                           "owned handle stored into non-_Owned field would leak",
+                           "annotate the field with _Owned_handle(dtor, sentinel) or _Owned_by(dtor, sentinel)");
         }
         return;
     }
@@ -3062,6 +3094,11 @@ static void store_into_local(OwnCtx *oc, OwnState *s, const ZeusVar *v, const Ze
     }
 
     if (v->type == NULL || v->type->kind != TY_PTR) {
+        if (rv.kind == OWN_OWN && !rv.is_null && oc->emit_diags) {
+            (void)sc_error(oc->sc, 4u, loc, false,
+                           "owned handle stored into non-_Owned variable would leak",
+                           "declare the variable with _Owned_handle(dtor, sentinel) or _Owned_by(dtor, sentinel)");
+        }
         n->kind = OWN_NONE;
         n->inits_on_zero_root = rv.inits_on_zero_root;
         return;
@@ -3888,6 +3925,11 @@ static ExprVal eval_own_expr(OwnCtx *oc, OwnState *s, const ZeusExpr *e, bool co
                     }
                     uint32_t single_rid = 0u;
                     bool is_single_root = own_mask_is_singleton(&rmask, &single_rid);
+                    bool lhs_is_handle = sc_type_is_owned_handle(lhs->type);
+                    bool rhs_is_empty = lhs_is_handle
+                                            ? (expr_is_owned_sentinel(e->assign.rhs, lhs->type) ||
+                                               (rv.is_null && lhs->type->safec->owned_sentinel == 0))
+                                            : rv.is_null;
                     for (uint32_t rid = 0u; rid < oc->cfg->var_count; rid++) {
                         if (!own_mask_test(&rmask, rid)) { continue; }
                         OwnNode *rn = &s->nodes[rid];
@@ -3903,7 +3945,7 @@ static ExprVal eval_own_expr(OwnCtx *oc, OwnState *s, const ZeusExpr *e, bool co
                                                    "free(_Take(...)) or check '== NULL' before overwriting the element");
                                 }
                             }
-                            if (!rv.is_null) {
+                            if (!rhs_is_empty) {
                                 if (dyn_sym_bit >= 0) {
                                     fbits_clr(oc->sc->arena, &rn->empty_bits, (uint32_t)dyn_sym_bit);
                                 } else {
@@ -3920,7 +3962,7 @@ static ExprVal eval_own_expr(OwnCtx *oc, OwnState *s, const ZeusExpr *e, bool co
                                                 lhs->member.field->name.ptr != NULL
                                                     ? lhs->member.field->name.ptr : "");
                             }
-                            if (rv.is_null) {
+                            if (rhs_is_empty) {
                                 if (is_single_root) {
                                     if (in_sym) {
                                         dyn_empty_add(s, dyn_empty_make_const(rid, lp.byte_offset));
@@ -3934,7 +3976,7 @@ static ExprVal eval_own_expr(OwnCtx *oc, OwnState *s, const ZeusExpr *e, bool co
                                     dyn_empty_remove(s, dyn_empty_make_const(rid, lp.byte_offset));
                                 }
                             }
-                        } else if (!rv.is_null) {
+                        } else if (!rhs_is_empty) {
                             if (have_lp && lp.exact_offset &&
                                 (field_overflow || rn->has_untracked_owned)) {
                                 if (oc->emit_diags) {
@@ -3954,7 +3996,7 @@ static ExprVal eval_own_expr(OwnCtx *oc, OwnState *s, const ZeusExpr *e, bool co
                         }
                     }
                     if (is_dyn_slot) {
-                        if (rv.is_null) {
+                        if (rhs_is_empty) {
                             dyn_empty_add(s, dkey);
                         } else {
                             dyn_empty_remove(s, dkey);
@@ -3967,7 +4009,14 @@ static ExprVal eval_own_expr(OwnCtx *oc, OwnState *s, const ZeusExpr *e, bool co
                     kill_borrows_of_mask_slice_ex(s, oc->cfg->var_count, &rmask, fsl, false, false,
                                                   assign_skip, e->loc,
                                                   "owned struct field modified here");
-                    if (!rv.is_null && rv.kind != OWN_OWN && rv.kind != OWN_DEAD && oc->emit_diags) {
+                    if (lhs_is_handle) {
+                        if (!rhs_is_empty && rv.kind == OWN_OWN && oc->emit_diags &&
+                            !families_match(type_owned_family(lhs->type), rv.maker)) {
+                            (void)sc_errorf(oc->sc, 2u, e->loc, false,
+                                            "match _Owned(dtor, sentinel) destructor between source and destination",
+                                            "handle destructor mismatch storing into _Owned handle field");
+                        }
+                    } else if (!rv.is_null && rv.kind != OWN_OWN && rv.kind != OWN_DEAD && oc->emit_diags) {
                         (void)sc_error(oc->sc, 6u, e->loc, false,
                                        "cannot store non-owned pointer into _Owned field",
                                        "move an _Owned pointer with _Take() or allocate with malloc/calloc");
@@ -5800,6 +5849,10 @@ static void analyze_func_ownership(ScContext *sc, const ScCfg *cfg) {
                                            "returning struct borrowing from a stack local via _Lifetime_bound produces a dangling pointer",
                                            "only return values whose _Lifetime_bound source outlives this function");
                         }
+                    } else if (rv.kind == OWN_OWN && !rv.is_null && !ret_owned) {
+                        (void)sc_error(sc, 4u, op->loc, false,
+                                       "returning _Owned handle as non-owned value leaks resource",
+                                       "annotate the function return type with _Owned_handle(dtor, sentinel) or _Owned_by(dtor, sentinel)");
                     }
                 }
                 /* Check parameter leaks (_Owned params not freed/moved, _Empties params not emptied) */

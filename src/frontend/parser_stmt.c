@@ -657,7 +657,11 @@ static ZeusStmt *parse_stmt_ex(Parser *p, bool allow_label_before_decl) {
         char cpuid_out_regs[8];
         uint32_t cpuid_out_cnt = 0u;
         const char *crc_builtin = NULL;
+        bool crc_invalid = false;
+        uint32_t crc_tpl_count = 0u;
+        bool crc_expect_inout = false;
         ZeusExpr *crc_out = NULL;
+        uint32_t crc_out_cnt = 0u;
         bool crc_inout = false;
         ZeusExpr *crc_in[2] = {NULL, NULL};
         uint32_t crc_in_cnt = 0u;
@@ -684,12 +688,16 @@ static ZeusStmt *parse_stmt_ex(Parser *p, bool allow_label_before_decl) {
                         (void)expect(p, TOK_RPAREN, "')'");
                     }
                     if (colon_sec == 1) {
-                        if (crc_out == NULL) {
+                        if (crc_out_cnt == 0u) {
                             crc_out = op_e;
                             crc_inout = is_inout;
                         }
-                    } else if (crc_in_cnt < 2u) {
-                        crc_in[crc_in_cnt++] = op_e;
+                        crc_out_cnt++;
+                    } else {
+                        if (crc_in_cnt < 2u) {
+                            crc_in[crc_in_cnt] = op_e;
+                        }
+                        crc_in_cnt++;
                     }
                     continue;
                 }
@@ -745,10 +753,19 @@ static ZeusStmt *parse_stmt_ex(Parser *p, bool allow_label_before_decl) {
                         slen -= 2u;
                     }
                     if (colon_sec == 0) {
+                        bool tok_nonempty = false;
                         for (size_t i = 0u; i < slen; i++) {
                             if (s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r') {
                                 tpl_empty = false;
+                                tok_nonempty = true;
                                 break;
+                            }
+                        }
+                        if (tok_nonempty) {
+                            crc_tpl_count++;
+                            if (crc_tpl_count > 1u) {
+                                crc_builtin = NULL;
+                                crc_invalid = true;
                             }
                         }
                         if (slen >= 3u) {
@@ -759,6 +776,8 @@ static ZeusStmt *parse_stmt_ex(Parser *p, bool allow_label_before_decl) {
                                 tmp[i] = (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
                             }
                             tmp[n] = '\0';
+                            const char *tp = tmp;
+                            while (*tp == ' ' || *tp == '\t') { tp++; }
                             if (strstr(tmp, "dmb") != NULL || strstr(tmp, "dsb") != NULL ||
                                 strstr(tmp, "mfence") != NULL || strstr(tmp, "sfence") != NULL ||
                                 strstr(tmp, "lfence") != NULL) {
@@ -767,31 +786,67 @@ static ZeusStmt *parse_stmt_ex(Parser *p, bool allow_label_before_decl) {
                                        strstr(tmp, "rep; nop") != NULL || strstr(tmp, "rep;nop") != NULL ||
                                        strstr(tmp, "isb") != NULL) {
                                 has_yield_hint = true;
-                            } else if (strcmp(tmp, "cpuid") == 0) {
+                            } else if (strcmp(tp, "cpuid") == 0) {
                                 has_cpuid = true;
                             } else if (p->target->arch == ZEUS_ARCH_ARM64 &&
-                                       strncmp(tmp, "crc32", 5u) == 0) {
-                                const char *m = tmp + 5;
+                                       !crc_invalid && crc_tpl_count == 1u &&
+                                       slen < sizeof(tmp) &&
+                                       strncmp(tp, "crc32", 5u) == 0) {
+                                const char *m = tp + 5;
+                                const char *cand = NULL;
+                                const char *ops = NULL;
                                 if (strncmp(m, "b ", 2u) == 0 || strncmp(m, "b\t", 2u) == 0) {
-                                    crc_builtin = "__builtin_arm_crc32b";
+                                    cand = "__builtin_arm_crc32b"; ops = m + 2;
                                 } else if (strncmp(m, "h ", 2u) == 0 || strncmp(m, "h\t", 2u) == 0) {
-                                    crc_builtin = "__builtin_arm_crc32h";
+                                    cand = "__builtin_arm_crc32h"; ops = m + 2;
                                 } else if (strncmp(m, "w ", 2u) == 0 || strncmp(m, "w\t", 2u) == 0) {
-                                    crc_builtin = "__builtin_arm_crc32w";
+                                    cand = "__builtin_arm_crc32w"; ops = m + 2;
                                 } else if (strncmp(m, "x ", 2u) == 0 || strncmp(m, "x\t", 2u) == 0) {
-                                    crc_builtin = "__builtin_arm_crc32d";
+                                    cand = "__builtin_arm_crc32d"; ops = m + 2;
                                 } else if (strncmp(m, "cb ", 3u) == 0 || strncmp(m, "cb\t", 3u) == 0) {
-                                    crc_builtin = "__builtin_arm_crc32cb";
+                                    cand = "__builtin_arm_crc32cb"; ops = m + 3;
                                 } else if (strncmp(m, "ch ", 3u) == 0 || strncmp(m, "ch\t", 3u) == 0) {
-                                    crc_builtin = "__builtin_arm_crc32ch";
+                                    cand = "__builtin_arm_crc32ch"; ops = m + 3;
                                 } else if (strncmp(m, "cw ", 3u) == 0 || strncmp(m, "cw\t", 3u) == 0) {
-                                    crc_builtin = "__builtin_arm_crc32cw";
+                                    cand = "__builtin_arm_crc32cw"; ops = m + 3;
                                 } else if (strncmp(m, "cx ", 3u) == 0 || strncmp(m, "cx\t", 3u) == 0) {
-                                    crc_builtin = "__builtin_arm_crc32cd";
+                                    cand = "__builtin_arm_crc32cd"; ops = m + 3;
                                 }
-                            } else if (strcmp(tmp, "nop") == 0 ||
-                                       strstr(tmp, "prfm") != NULL ||
-                                       strstr(tmp, "prefetch") != NULL) {
+                                if (cand != NULL && ops != NULL) {
+                                    int op_idx[3] = {-1, -1, -1};
+                                    bool ops_ok = true;
+                                    for (int k = 0; k < 3; k++) {
+                                        while (*ops == ' ' || *ops == '\t') { ops++; }
+                                        if (*ops != '%') { ops_ok = false; break; }
+                                        ops++;
+                                        if (*ops == 'w' || *ops == 'x') { ops++; }
+                                        if (*ops < '0' || *ops > '2') { ops_ok = false; break; }
+                                        op_idx[k] = (int)(*ops - '0');
+                                        ops++;
+                                        while (*ops == ' ' || *ops == '\t') { ops++; }
+                                        if (k < 2) {
+                                            if (*ops != ',') { ops_ok = false; break; }
+                                            ops++;
+                                        }
+                                    }
+                                    while (ops_ok && (*ops == ' ' || *ops == '\t' ||
+                                                      *ops == '\n' || *ops == '\r')) {
+                                        ops++;
+                                    }
+                                    if (ops_ok && *ops == '\0' && op_idx[0] == 0) {
+                                        if (op_idx[1] == 0 && op_idx[2] == 1) {
+                                            crc_builtin = cand;
+                                            crc_expect_inout = true;
+                                        } else if (op_idx[1] == 1 && op_idx[2] == 2) {
+                                            crc_builtin = cand;
+                                            crc_expect_inout = false;
+                                        }
+                                    }
+                                }
+                            } else if (!crc_invalid && crc_tpl_count == 1u &&
+                                       (strcmp(tp, "nop") == 0 ||
+                                        strstr(tmp, "prfm") != NULL ||
+                                        strstr(tmp, "prefetch") != NULL)) {
                                 has_nop = true;
                             }
                         }
@@ -804,9 +859,12 @@ static ZeusStmt *parse_stmt_ex(Parser *p, bool allow_label_before_decl) {
             }
         }
         (void)match(p, TOK_SEMI);
-        bool has_crc_asm = (crc_builtin != NULL && crc_out != NULL &&
-                            ((crc_inout && crc_in_cnt >= 1u && crc_in[0] != NULL) ||
-                             (!crc_inout && crc_in_cnt >= 2u && crc_in[0] != NULL && crc_in[1] != NULL)));
+        bool has_crc_asm = (!crc_invalid && crc_builtin != NULL && crc_tpl_count == 1u &&
+                            crc_out_cnt == 1u && crc_out != NULL &&
+                            ((crc_expect_inout && crc_inout && crc_in_cnt == 1u &&
+                              crc_in[0] != NULL && crc_out->kind == EXPR_VAR) ||
+                             (!crc_expect_inout && !crc_inout && crc_in_cnt == 2u &&
+                              crc_in[0] != NULL && crc_in[1] != NULL)));
         if (!tpl_empty && !has_hw_fence && !has_yield_hint && !has_nop && !has_cpuid && !has_crc_asm &&
             (cur_token_origin(p, asm_tok) & ZEUS_FILE_SYSTEM) == 0u) {
             parse_error(p, loc, "unsupported inline assembly instruction");
@@ -847,7 +905,13 @@ static ZeusStmt *parse_stmt_ex(Parser *p, bool allow_label_before_decl) {
             call->call.callee = fref;
             call->call.arg_count = 2u;
             call->call.args = ZEUS_ARENA_NEW_ARRAY(p->arena, ZeusExpr *, 2u);
-            call->call.args[0] = crc_inout ? crc_out : crc_in[0];
+            ZeusExpr *crc_arg0 = crc_in[0];
+            if (crc_inout) {
+                ZeusExpr *vcopy = ZEUS_ARENA_NEW(p->arena, ZeusExpr);
+                *vcopy = *crc_out;
+                crc_arg0 = vcopy;
+            }
+            call->call.args[0] = crc_arg0;
             call->call.args[1] = crc_inout ? crc_in[0] : crc_in[1];
             ZeusExpr *rhs = (crc_out->type != NULL) ? make_cast(p, call, crc_out->type) : call;
             ZeusExpr *asgn = ZEUS_ARENA_NEW(p->arena, ZeusExpr);

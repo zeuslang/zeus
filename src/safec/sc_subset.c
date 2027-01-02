@@ -3604,7 +3604,7 @@ static void check_expr(SubsetState *st, const ZeusExpr *e, bool is_direct_callee
             const ZeusFunc *fn = e->func_ref;
             if (!is_direct_callee && fn != NULL) {
                 if (fn->safec != NULL && fn->safec->pre_conds != NULL) {
-                    (void)sc_errorf(st->sc, 132u, e->loc, false,
+                    (void)sc_errorf(st->sc, 54u, e->loc, false,
                                     "wrap the _Pre()-annotated function in a checked helper without _Pre()",
                                     "cannot take address of function '%s' which carries a _Pre() precondition",
                                     fn->name.ptr != NULL ? fn->name.ptr : "");
@@ -4856,10 +4856,16 @@ void sc_subset_check(ScContext *sc) {
                                 fn->name.ptr != NULL ? fn->name.ptr : "");
             }
             if (fn->safec->redecl_pre_mismatch) {
-                (void)sc_errorf(sc, 136u, fn->safec->redecl_mismatch_loc, false,
+                (void)sc_errorf(sc, 54u, fn->safec->redecl_mismatch_loc, false,
                                 "put _Pre() on the first declaration",
                                 "redeclaration of '%s' adds or alters _Pre() precondition",
                                 fn->name.ptr != NULL ? fn->name.ptr : "");
+            }
+            if (fn->safec->pre_conds != NULL && fn->name.ptr != NULL &&
+                strcmp(fn->name.ptr, "main") == 0) {
+                (void)sc_error(sc, 54u, fn->loc, false,
+                               "'main' cannot have a _Pre() precondition because the runtime calls it without proving it",
+                               "validate argc/argv inside main() instead of using _Pre()");
             }
             if (fn->safec->redecl_post_mismatch) {
                 (void)sc_errorf(sc, 54u, fn->safec->redecl_mismatch_loc, false,

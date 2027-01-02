@@ -341,7 +341,8 @@ static bool is_known_gnu_attr(const char *s) {
         "ownership_returns", "ownership_takes", "ownership_holds", "deprecated",
         "cleanup", "mode", "vector_size", "ext_vector_type", "align_value",
         "assume_aligned", "artificial", "flatten", "noclone", "leaf",
-        "export_name", "import_module", "import_name"
+        "export_name", "import_module", "import_name",
+        "require_explicit_initialization"
     };
     for (size_t i = 0u; i < sizeof(k_known) / sizeof(k_known[0]); i++) {
         if (strcmp(s, k_known[i]) == 0) { return true; }
@@ -643,6 +644,14 @@ static void parse_cxx_attr_list(Parser *p, ParsedAttrs *attrs) {
                 if (p->safec_mode && attrs != NULL) {
                     attrs->sc.has_any = true;
                     attrs->sc.is_lifetime_bound = true;
+                }
+            } else if (an_norm != NULL &&
+                       strcmp(an_norm, "require_explicit_initialization") == 0 &&
+                       (ns.ptr == NULL || strcmp(ns.ptr, "clang") == 0 ||
+                        strcmp(ns.ptr, "__clang__") == 0)) {
+                if (p->safec_mode && attrs != NULL) {
+                    attrs->sc.has_any = true;
+                    attrs->sc.is_must_init = true;
                 }
             } else if (!std_c23 && p->safec_mode && attrs != NULL &&
                        (origin & (ZEUS_FILE_SYSTEM | ZEUS_FILE_LEGACY)) == 0u) {
@@ -1077,6 +1086,10 @@ void parse_attributes_ext_slow(Parser *p, ParsedAttrs *attrs) {
                 } else if (p->safec_mode && attrs != NULL && depth == 2 && attr_name_eq(at, "section")) {
                     attrs->sc.has_any = true;
                     attrs->sc.has_section = true;
+                } else if (p->safec_mode && attrs != NULL && depth == 2 &&
+                           attr_name_eq(at, "require_explicit_initialization")) {
+                    attrs->sc.has_any = true;
+                    attrs->sc.is_must_init = true;
                 } else if (attrs != NULL && depth == 2 && p->safec_mode &&
                            at->kind == TOK_IDENT &&
                            (attr_origin & (ZEUS_FILE_SYSTEM | ZEUS_FILE_LEGACY)) == 0u &&

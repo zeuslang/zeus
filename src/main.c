@@ -4024,7 +4024,7 @@ int main(int argc, char **argv) {
 
         if (can_native_link) {
             /* Fast path: single .c file links directly from in-memory ZeusObjImage (zero temp .o!) */
-            if (input_count == 1u && extra_archives.count == 0u &&
+            if (input_count == 1u &&
                 !is_link_object_path(inputs[0]) && !is_shared_lib_path(inputs[0]) &&
                 !is_asm_source_path(inputs[0])) {
                 ZeusStatus st = zeus_compile_file(ctx, inputs[0]);
@@ -4041,7 +4041,9 @@ int main(int argc, char **argv) {
                         (void)zeus_write_depfile_ex(ctx, dp, tgts, mqs, tcnt,
                                                    inputs[0], mode_mp, mode_mmd);
                     }
-                    st = zeus_link_output(ctx, final_out, NULL, 0u,
+                    st = zeus_link_output(ctx, final_out,
+                                         extra_archives.count > 0u ? extra_archives.items : NULL,
+                                         extra_archives.count,
                                          extra_dylibs.items, extra_dylibs.count, link_flags);
                 }
                 cli_emit_timings(ctx, NULL, &topt);
