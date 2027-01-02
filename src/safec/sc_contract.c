@@ -313,45 +313,55 @@ static uint64_t hash_func_contract(const ZeusFunc *fn, bool no_strict_aliasing) 
             sh_expr(&sh, it->expr, 0u);
         }
         if (fm->excludes_locks != NULL) {
-            const char *excl_names[64];
-            uint32_t excl_cnt = 0u;
+            uint32_t excl_cap = 0u;
             for (const ZeusSafeCExprItem *it = fm->excludes_locks; it != NULL; it = it->next) {
-                const ZeusExpr *le = it->expr;
-                while (le != NULL) {
-                    if (le->kind == EXPR_CAST) { le = le->cast.operand; }
-                    else if (le->kind == EXPR_UNARY && le->unary.op == UN_ADDR) { le = le->unary.operand; }
-                    else { break; }
-                }
-                const char *nm = NULL;
-                if (le != NULL && le->kind == EXPR_GLOBAL && le->global != NULL) {
-                    nm = le->global->name.ptr;
-                } else if (le != NULL && le->kind == EXPR_VAR && le->var != NULL &&
-                           le->var->static_global != NULL) {
-                    nm = le->var->static_global->name.ptr;
-                } else if (it->name.ptr != NULL) {
-                    nm = it->name.ptr;
-                }
-                if (nm == NULL) { continue; }
-                bool dup = false;
-                for (uint32_t ei = 0u; ei < excl_cnt; ei++) {
-                    if (strcmp(excl_names[ei], nm) == 0) { dup = true; break; }
-                }
-                if (!dup && excl_cnt < 64u) {
-                    excl_names[excl_cnt++] = nm;
-                }
+                excl_cap++;
             }
-            for (uint32_t i = 0u; i < excl_cnt; i++) {
-                for (uint32_t j = i + 1u; j < excl_cnt; j++) {
-                    if (strcmp(excl_names[j], excl_names[i]) < 0) {
-                        const char *tmp = excl_names[i];
-                        excl_names[i] = excl_names[j];
-                        excl_names[j] = tmp;
+            const char *excl_buf[64];
+            const char **excl_names = (excl_cap <= 64u)
+                                          ? excl_buf
+                                          : (const char **)malloc(excl_cap * sizeof(const char *));
+            uint32_t excl_cnt = 0u;
+            if (excl_names != NULL) {
+                for (const ZeusSafeCExprItem *it = fm->excludes_locks; it != NULL; it = it->next) {
+                    const ZeusExpr *le = it->expr;
+                    while (le != NULL) {
+                        if (le->kind == EXPR_CAST) { le = le->cast.operand; }
+                        else if (le->kind == EXPR_UNARY && le->unary.op == UN_ADDR) { le = le->unary.operand; }
+                        else { break; }
+                    }
+                    const char *nm = NULL;
+                    if (le != NULL && le->kind == EXPR_GLOBAL && le->global != NULL) {
+                        nm = le->global->name.ptr;
+                    } else if (le != NULL && le->kind == EXPR_VAR && le->var != NULL &&
+                               le->var->static_global != NULL) {
+                        nm = le->var->static_global->name.ptr;
+                    } else if (it->name.ptr != NULL) {
+                        nm = it->name.ptr;
+                    }
+                    if (nm == NULL) { continue; }
+                    bool dup = false;
+                    for (uint32_t ei = 0u; ei < excl_cnt; ei++) {
+                        if (strcmp(excl_names[ei], nm) == 0) { dup = true; break; }
+                    }
+                    if (!dup && excl_cnt < excl_cap) {
+                        excl_names[excl_cnt++] = nm;
                     }
                 }
-            }
-            for (uint32_t i = 0u; i < excl_cnt; i++) {
-                sh_str(&sh, "excl");
-                sh_str(&sh, excl_names[i]);
+                for (uint32_t i = 0u; i < excl_cnt; i++) {
+                    for (uint32_t j = i + 1u; j < excl_cnt; j++) {
+                        if (strcmp(excl_names[j], excl_names[i]) < 0) {
+                            const char *tmp = excl_names[i];
+                            excl_names[i] = excl_names[j];
+                            excl_names[j] = tmp;
+                        }
+                    }
+                }
+                for (uint32_t i = 0u; i < excl_cnt; i++) {
+                    sh_str(&sh, "excl");
+                    sh_str(&sh, excl_names[i]);
+                }
+                if (excl_names != excl_buf) { free(excl_names); }
             }
         }
     }

@@ -756,7 +756,7 @@ static bool lower_one_func(ZeusInterpModule *im, const ZeusIrFunc *ir_fn, ZeusIn
                 case IR_SEXT: case IR_ZEXT: case IR_TRUNC: case IR_FEXT: case IR_FTRUNC:
                 case IR_SITOFP: case IR_UITOFP: case IR_FPTOSI: case IR_FPTOUI:
                 case IR_PTRTOINT: case IR_INTTOPTR:
-                case IR_VA_START: case IR_VA_ARG: case IR_ATOMIC_LOAD: case IR_DYN_ALLOCA:
+                case IR_VA_START: case IR_VA_ARG: case IR_ATOMIC_LOAD: case IR_GS_LOAD: case IR_DYN_ALLOCA:
                 case IR_VSPLAT: case IR_VLOAD: case IR_VSADDLP: case IR_VMOVMASK:
                 case IR_VBITCAST: case IR_VSHIFT:
                 case IR_VREDUCE_ADD: case IR_VREDUCE_AND: case IR_VREDUCE_OR: case IR_VREDUCE_XOR:
@@ -1398,6 +1398,12 @@ static bool lower_one_func(ZeusInterpModule *im, const ZeusIrFunc *ir_fn, ZeusIn
                 case IR_CPUID:
                     ok = fb_emit(&fb, BC_FENCE, IR_VOID, ins->cmp, 0u, 0u, 0u, 0u, NULL);
                     break;
+                case IR_GS_LOAD: {
+                    uint32_t ci = 0u;
+                    ok = fb_add_const_u64(&fb, 0u, &ci) &&
+                         fb_emit(&fb, BC_CONST_U64, ty, 0u, 0u, rdst, ci, 0u, NULL);
+                    break;
+                }
 
                 /* SIMD 128-bit vector ops */
                 case IR_VSPLAT:

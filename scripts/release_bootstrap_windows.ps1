@@ -166,6 +166,7 @@ function Build-WithZeus([string]$Compiler, [string]$TreeDir, [string]$ObjDir, [s
     New-Item -ItemType Directory -Force -Path $ObjDir | Out-Null
     $flags = @(
         "-O2", "-DNDEBUG",
+        "-Wall", "-Wextra", "-Wconversion", "-Werror",
         "-Iinclude", "-Isrc",
         $DefineBuiltin
     )
@@ -282,7 +283,7 @@ try {
     Build-Archive $LibZeus $libObjs.ToArray()
 
     # libzeus_interp.a
-    $zflags = @("-O2", "-DNDEBUG", "-Iinclude", "-Isrc", $DefineBuiltin)
+    $zflags = @("-O2", "-DNDEBUG", "-Wall", "-Wextra", "-Wconversion", "-Werror", "-Iinclude", "-Isrc", $DefineBuiltin)
     Push-Location (Join-Path $BootC "tree")
     try {
         $interpExtras = @(
@@ -296,7 +297,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw "Stage 2 failed compiling $($pair[0]) (-DZEUS_INTERP_ONLY)" }
         }
 
-        $vmFlags = @("-Os", "-DNDEBUG", "-Iinclude", "-Isrc", $DefineBuiltin)
+        $vmFlags = @("-Os", "-DNDEBUG", "-Wall", "-Wextra", "-Wconversion", "-Werror", "-Iinclude", "-Isrc", $DefineBuiltin)
         $vmStandaloneObj = Join-Path $LibBuildDir "vm_standalone.obj"
         & $Stage2 @vmFlags -DZEUS_VM_ONLY -c "src/interp/interp_vm_standalone.c" -o $vmStandaloneObj
         if ($LASTEXITCODE -ne 0) { throw "Stage 2 failed compiling interp_vm_standalone.c" }

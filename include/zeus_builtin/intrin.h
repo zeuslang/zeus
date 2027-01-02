@@ -314,10 +314,28 @@ static inline void __stosq(unsigned long long *dst, unsigned long long val, size
     volatile unsigned long long *p = dst;
     for (size_t i = 0u; i < count; i++) { p[i] = val; }
 }
-static inline unsigned char __readgsbyte(unsigned long offset) { (void)offset; return 0u; }
-static inline unsigned short __readgsword(unsigned long offset) { (void)offset; return 0u; }
-static inline unsigned long __readgsdword(unsigned long offset) { (void)offset; return 0ul; }
-static inline unsigned long long __readgsqword(unsigned long offset) { (void)offset; return 0ull; }
+#if defined(__GNUC__) || defined(__clang__)
+static inline unsigned char __readgsbyte(unsigned long offset) {
+    unsigned char ret;
+    __asm__ __volatile__("movb %%gs:(%1), %0" : "=q"(ret) : "r"((unsigned long long)offset));
+    return ret;
+}
+static inline unsigned short __readgsword(unsigned long offset) {
+    unsigned short ret;
+    __asm__ __volatile__("movw %%gs:(%1), %0" : "=r"(ret) : "r"((unsigned long long)offset));
+    return ret;
+}
+static inline unsigned long __readgsdword(unsigned long offset) {
+    unsigned int ret;
+    __asm__ __volatile__("movl %%gs:(%1), %0" : "=r"(ret) : "r"((unsigned long long)offset));
+    return (unsigned long)ret;
+}
+static inline unsigned long long __readgsqword(unsigned long offset) {
+    unsigned long long ret;
+    __asm__ __volatile__("movq %%gs:(%1), %0" : "=r"(ret) : "r"((unsigned long long)offset));
+    return ret;
+}
+#endif
 #endif
 
 #ifdef __cplusplus

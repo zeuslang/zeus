@@ -5,6 +5,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODE="${MODE:-release}"
 ZEUS="${ZEUS:-${ROOT}/build/${MODE}/zeus}"
 CORPORA_DIR="${CORPORA_DIR:-../../REFS/corpora}"
+if [ -d "${CORPORA_DIR}" ]; then
+    CORPORA_DIR="$(cd "${CORPORA_DIR}" && pwd)"
+fi
 OUT_DIR="${ROOT}/build/${MODE}/oss_tier2"
 HOST_OS="$(uname -s)"
 REF_CC="${REF_CC:-$(command -v clang || command -v cc || command -v gcc)}"

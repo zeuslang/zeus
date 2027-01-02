@@ -2817,6 +2817,7 @@ uint32_t lower_expr(IrBuilder *b, const ZeusExpr *e) {
                   (e->call.callee->func_ref->name.ptr[2] == 'b' ||
                    e->call.callee->func_ref->name.ptr[2] == 'a' ||
                    e->call.callee->func_ref->name.ptr[2] == 'c' ||
+                   e->call.callee->func_ref->name.ptr[2] == 'r' ||
                    e->call.callee->func_ref->name.ptr[2] == 's' ||
                    e->call.callee->func_ref->name.ptr[2] == 'u')) ||
                  (e->call.callee->func_ref->name.ptr[0] == '_' &&
@@ -4584,20 +4585,51 @@ uint32_t lower_expr(IrBuilder *b, const ZeusExpr *e) {
                     return emit_inst(b, IR_UMULH, IR_I64, a, bv, ZEUS_IR_NONE);
                 }
                 if (b->target->os == ZEUS_OS_WINDOWS && b->target->arch == ZEUS_ARCH_X86_64) {
-                    if (strncmp(cname, "__readgs", 8u) == 0 && e->call.arg_count >= 1u) {
-                        (void)lower_expr(b, e->call.args[0]);
-                        return emit_const_i(b, ty, 0u);
+                    if ((strcmp(cname, "__readgsbyte") == 0 ||
+                         strcmp(cname, "__readgsword") == 0 ||
+                         strcmp(cname, "__readgsdword") == 0 ||
+                         strcmp(cname, "__readgsqword") == 0) &&
+                        e->call.arg_count >= 1u) {
+                        uint32_t off_v = lower_expr(b, e->call.args[0]);
+                        ZeusIrType off_ty = (ZeusIrType)b->fn->insts[off_v].type;
+                        if (off_ty == IR_I8 || off_ty == IR_I16) {
+                            off_v = emit_inst(b, IR_ZEXT, IR_I32, off_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                        }
+                        ZeusIrType rty = IR_I8;
+                        if (cname[8] == 'w') { rty = IR_I16; }
+                        else if (cname[8] == 'd') { rty = IR_I32; }
+                        else if (cname[8] == 'q') { rty = IR_I64; }
+                        uint32_t res = emit_inst(b, IR_GS_LOAD, rty, off_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                        if (rty != ty && zeus_ir_type_is_int(ty)) {
+                            uint32_t rb = zeus_ir_type_bits(rty, b->target);
+                            uint32_t tb = zeus_ir_type_bits(ty, b->target);
+                            if (tb > rb) {
+                                res = emit_inst(b, IR_ZEXT, ty, res, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                            } else if (tb < rb) {
+                                res = emit_inst(b, IR_TRUNC, ty, res, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                            }
+                        }
+                        return res;
                     }
-                    if (strncmp(cname, "__stos", 6u) == 0 && e->call.arg_count >= 3u) {
+                    if ((strcmp(cname, "__stosb") == 0 ||
+                         strcmp(cname, "__stosw") == 0 ||
+                         strcmp(cname, "__stosd") == 0 ||
+                         strcmp(cname, "__stosq") == 0) &&
+                        e->call.arg_count >= 3u) {
                         uint32_t dst_v = lower_expr(b, e->call.args[0]);
                         uint32_t val_v = lower_expr(b, e->call.args[1]);
                         uint32_t cnt_v = lower_expr(b, e->call.args[2]);
+                        ZeusIrType cnt_ty = (ZeusIrType)b->fn->insts[cnt_v].type;
+                        if (cnt_ty != IR_I64) {
+                            cnt_v = emit_inst(b, IR_ZEXT, IR_I64, cnt_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                        }
                         if (strcmp(cname, "__stosb") == 0) {
-                            if (b->fn->insts[val_v].type != IR_I32) {
+                            ZeusIrType vty = (ZeusIrType)b->fn->insts[val_v].type;
+                            if (vty == IR_I64) {
+                                val_v = emit_inst(b, IR_TRUNC, IR_I8, val_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
                                 val_v = emit_inst(b, IR_ZEXT, IR_I32, val_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
-                            }
-                            if (b->fn->insts[cnt_v].type != IR_I64) {
-                                cnt_v = emit_inst(b, IR_ZEXT, IR_I64, cnt_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                            } else if (vty == IR_I8 || vty == IR_I16) {
+                                val_v = emit_inst(b, IR_ZEXT, IR_I32, val_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
                             }
                             uint32_t ap = zeus_ir_alloc_arg_pool(b->fn, 3u);
                             b->fn->arg_pool[ap + 0u] = dst_v;
@@ -4622,6 +4654,47 @@ uint32_t lower_expr(IrBuilder *b, const ZeusExpr *e) {
                             ins->call_ret_ptr = ZEUS_IR_NONE;
                             ins->call = ci;
                             ir_append_inst_b(b, ins->id);
+                        } else {
+                            ZeusIrType ety = IR_I16;
+                            uint64_t stride = 2u;
+                            if (cname[6] == 'd') { ety = IR_I32; stride = 4u; }
+                            else if (cname[6] == 'q') { ety = IR_I64; stride = 8u; }
+                            ZeusIrType vty = (ZeusIrType)b->fn->insts[val_v].type;
+                            if (vty != ety) {
+                                uint32_t vb = zeus_ir_type_bits(vty, b->target);
+                                uint32_t eb = zeus_ir_type_bits(ety, b->target);
+                                if (eb > vb) {
+                                    val_v = emit_inst(b, IR_ZEXT, ety, val_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                                } else if (eb < vb) {
+                                    val_v = emit_inst(b, IR_TRUNC, ety, val_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                                }
+                            }
+                            uint32_t idx_slot = emit_alloca_entry(b, 8u, 8u);
+                            uint32_t z64 = emit_const_i(b, IR_I64, 0u);
+                            (void)emit_inst(b, IR_STORE, IR_VOID, idx_slot, z64, ZEUS_IR_NONE);
+                            uint32_t hdr_bb = ir_new_block(b->fn);
+                            uint32_t body_bb = ir_new_block(b->fn);
+                            uint32_t done_bb = ir_new_block(b->fn);
+                            (void)emit_inst(b, IR_JMP, IR_VOID, hdr_bb, ZEUS_IR_NONE, ZEUS_IR_NONE);
+
+                            b->cur_bb = hdr_bb;
+                            uint32_t iv = emit_inst(b, IR_LOAD, IR_I64, idx_slot, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                            uint32_t cond = emit_icmp(b, IR_CMP_ULT, iv, cnt_v);
+                            (void)emit_inst(b, IR_BR, IR_VOID, cond, body_bb, done_bb);
+
+                            b->cur_bb = body_bb;
+                            uint32_t base_i = emit_inst(b, IR_PTRTOINT, IR_I64, dst_v, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                            uint32_t off_b = emit_inst(b, IR_MUL, IR_I64, iv,
+                                                       emit_const_i(b, IR_I64, stride), ZEUS_IR_NONE);
+                            uint32_t addr_i = emit_inst(b, IR_ADD, IR_I64, base_i, off_b, ZEUS_IR_NONE);
+                            uint32_t addr_p = emit_inst(b, IR_INTTOPTR, IR_PTR, addr_i, ZEUS_IR_NONE, ZEUS_IR_NONE);
+                            (void)emit_inst(b, IR_STORE, IR_VOID, addr_p, val_v, ZEUS_IR_NONE);
+                            uint32_t nxt = emit_inst(b, IR_ADD, IR_I64, iv,
+                                                     emit_const_i(b, IR_I64, 1u), ZEUS_IR_NONE);
+                            (void)emit_inst(b, IR_STORE, IR_VOID, idx_slot, nxt, ZEUS_IR_NONE);
+                            (void)emit_inst(b, IR_JMP, IR_VOID, hdr_bb, ZEUS_IR_NONE, ZEUS_IR_NONE);
+
+                            b->cur_bb = done_bb;
                         }
                         return ZEUS_IR_NONE;
                     }

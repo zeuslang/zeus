@@ -459,7 +459,7 @@ bool zeus_x64_block_is_frameless_safe(const X64FnGen *g, uint32_t bb,
             op == IR_VA_START || op == IR_VA_ARG || op == IR_FRAME_ADDR || op == IR_SRET_PTR ||
             op == IR_PHI || op == IR_SWITCH || op == IR_INDIRECT_BR ||
             op == IR_ATOMIC_LOAD16 || op == IR_ATOMIC_STORE16 || op == IR_ATOMIC_CAS16 ||
-            op == IR_CPUID ||
+            op == IR_CPUID || op == IR_GS_LOAD ||
             op == IR_TLS_ADDR) {
             return false;
         }

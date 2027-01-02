@@ -2361,6 +2361,11 @@ static bool emit_wasm_inst(const WasmFnGen *g, uint32_t cur_bb, uint32_t id) {
             return emit_get_val(g, ins->a) && emit_i64_const(b, 0) && emit_mem_op(b, 0x37u, 0u) &&
                    emit_get_val(g, ins->a) && emit_i64_const(b, 0) && emit_mem_op(b, 0x37u, 8u);
 
+        case IR_GS_LOAD:
+            return ((ty == IR_I64) ? emit_i64_const(b, 0) : emit_i32_const(b, 0)) &&
+                   emit_op(b, WASM_OP_LOCAL_SET) &&
+                   push_uleb(b, g->val_local[id]);
+
         case IR_DYN_ALLOCA:
             return emit_global_get(b, 0u) &&
                    emit_get_val(g, ins->a) &&

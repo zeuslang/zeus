@@ -1436,6 +1436,7 @@ static bool inst_breaks_byte_store_run(const ZeusIrInst *ins) {
         case IR_UNREACHABLE:
         case IR_FENCE:
         case IR_CPUID:
+        case IR_GS_LOAD:
             return true;
         default:
             if (zeus_ir_op_is_atomic(ins->op)) { return true; }

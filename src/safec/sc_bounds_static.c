@@ -1184,6 +1184,23 @@ static LinTerm extract_linear_subst_ex(const DbmEnv *env, const DbmMatrix *m, co
     }
     if (e->kind == EXPR_MEMBER && e->member.field != NULL && e->member.base != NULL) {
         if (call_args == NULL) {
+            if (env->post_param_clobbered != NULL) {
+                const ZeusExpr *mb = e->member.base;
+                while (mb != NULL) {
+                    if (mb->kind == EXPR_CAST && mb->cast.is_implicit) {
+                        mb = mb->cast.operand;
+                    } else if (mb->kind == EXPR_MEMBER && !mb->member.is_arrow) {
+                        mb = mb->member.base;
+                    } else {
+                        break;
+                    }
+                }
+                if (mb != NULL && mb->kind == EXPR_VAR && mb->var != NULL &&
+                    mb->var->is_param && mb->var->param_idx < env->post_param_count &&
+                    env->post_param_clobbered[mb->var->param_idx] != 0u) {
+                    return t;
+                }
+            }
             return extract_linear(env, m, e);
         }
         const ZeusExpr *mb = e->member.base;
@@ -3822,8 +3839,34 @@ static void collect_post_param_refs(const ZeusExpr *e, uint8_t *used, uint32_t p
 }
 
 static const ZeusVar *unwrap_param_lvalue(const ZeusExpr *e) {
-    while (e != NULL && e->kind == EXPR_CAST && e->cast.is_implicit) {
-        e = e->cast.operand;
+    for (uint32_t depth = 0u; e != NULL && depth < 16u; depth++) {
+        if (e->kind == EXPR_CAST && e->cast.is_implicit) {
+            e = e->cast.operand;
+        } else if (e->kind == EXPR_MEMBER && !e->member.is_arrow) {
+            /* Mutating a field of a by-value struct/union parameter mutates the parameter copy */
+            e = e->member.base;
+        } else if (e->kind == EXPR_UNARY && e->unary.op == UN_DEREF &&
+                   e->unary.operand != NULL && e->unary.operand->kind == EXPR_BINARY &&
+                   (e->unary.operand->binary.op == BIN_ADD || e->unary.operand->binary.op == BIN_SUB)) {
+            /* Subscript into an array member of a by-value struct parameter: s.arr[i] = ... */
+            const ZeusExpr *lhs = e->unary.operand->binary.lhs;
+            const ZeusExpr *rhs = e->unary.operand->binary.rhs;
+            const ZeusExpr *base = (lhs != NULL && lhs->type != NULL &&
+                                    (lhs->type->kind == TY_PTR || lhs->type->kind == TY_ARRAY))
+                                       ? lhs
+                                       : rhs;
+            while (base != NULL && base->kind == EXPR_CAST && base->cast.is_implicit) {
+                base = base->cast.operand;
+            }
+            if (base != NULL && base->kind == EXPR_MEMBER && !base->member.is_arrow &&
+                base->type != NULL && base->type->kind == TY_ARRAY) {
+                e = base->member.base;
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
     }
     if (e != NULL && e->kind == EXPR_VAR && e->var != NULL && e->var->is_param) {
         return e->var;
@@ -3832,6 +3875,9 @@ static const ZeusVar *unwrap_param_lvalue(const ZeusExpr *e) {
 }
 
 static void check_post_param_mut_init(ScContext *sc, const ZeusFunc *fn, const ZeusInit *init,
+                                      const uint8_t *used, uint8_t *clobbered,
+                                      uint32_t param_count);
+static void check_post_param_mut_stmt(ScContext *sc, const ZeusFunc *fn, const ZeusStmt *s,
                                       const uint8_t *used, uint8_t *clobbered,
                                       uint32_t param_count);
 
@@ -3906,17 +3952,106 @@ static void check_post_param_mut_expr(ScContext *sc, const ZeusFunc *fn, const Z
         case EXPR_COMPOUND_LIT:
             check_post_param_mut_init(sc, fn, e->compound_lit.init, used, clobbered, param_count);
             break;
-        case EXPR_SAFEC_TAKE:
+        case EXPR_SAFEC_TAKE: {
+            const ZeusVar *pv = unwrap_param_lvalue(e->safec_take.lval);
+            if (pv != NULL && pv->param_idx < param_count && used[pv->param_idx] != 0u) {
+                clobbered[pv->param_idx] = 1u;
+                (void)sc_errorf(sc, 54u, e->loc, false,
+                                "copy the parameter to a local variable instead of modifying it; callers read _Post() using the argument value they passed",
+                                "parameter '%s' is referenced in _Post() of '%s' and cannot be modified",
+                                pv->name.ptr != NULL ? pv->name.ptr : "",
+                                fn->name.ptr != NULL ? fn->name.ptr : "");
+            }
             check_post_param_mut_expr(sc, fn, e->safec_take.lval, used, clobbered, param_count);
             break;
+        }
         case EXPR_SAFEC_INTRINSIC:
             check_post_param_mut_expr(sc, fn, e->safec_intr.arg0, used, clobbered, param_count);
             check_post_param_mut_expr(sc, fn, e->safec_intr.arg1, used, clobbered, param_count);
             check_post_param_mut_expr(sc, fn, e->safec_intr.arg2, used, clobbered, param_count);
             break;
+        case EXPR_STMT_EXPR:
+            check_post_param_mut_stmt(sc, fn, e->stmt_expr.block, used, clobbered, param_count);
+            check_post_param_mut_expr(sc, fn, e->stmt_expr.result, used, clobbered, param_count);
+            break;
+        case EXPR_VA_ARG: {
+            const ZeusVar *pv = unwrap_param_lvalue(e->va_arg_expr.ap);
+            if (pv != NULL && pv->param_idx < param_count && used[pv->param_idx] != 0u) {
+                clobbered[pv->param_idx] = 1u;
+                (void)sc_errorf(sc, 54u, e->loc, false,
+                                "copy the parameter to a local variable instead of modifying it; callers read _Post() using the argument value they passed",
+                                "parameter '%s' is referenced in _Post() of '%s' and cannot be modified",
+                                pv->name.ptr != NULL ? pv->name.ptr : "",
+                                fn->name.ptr != NULL ? fn->name.ptr : "");
+            }
+            check_post_param_mut_expr(sc, fn, e->va_arg_expr.ap, used, clobbered, param_count);
+            break;
+        }
         default:
             break;
     }
+}
+
+static void check_post_param_mut_stmt(ScContext *sc, const ZeusFunc *fn, const ZeusStmt *s,
+                                      const uint8_t *used, uint8_t *clobbered,
+                                      uint32_t param_count) {
+    if (s == NULL) { return; }
+    bool su = sc->in_unsafe;
+    uint32_t suid = sc->active_unsafe_id;
+    if ((s->safec_flags & SC_STMT_UNSAFE) != 0u) {
+        sc->in_unsafe = true;
+        sc->active_unsafe_id = s->unsafe_region_id;
+    }
+    switch (s->kind) {
+        case STMT_BLOCK:
+            for (const ZeusStmt *c = s->block.first; c != NULL; c = c->next) {
+                check_post_param_mut_stmt(sc, fn, c, used, clobbered, param_count);
+            }
+            break;
+        case STMT_VAR_DECL:
+            check_post_param_mut_init(sc, fn, s->var_decl.init, used, clobbered, param_count);
+            break;
+        case STMT_EXPR:
+            check_post_param_mut_expr(sc, fn, s->expr, used, clobbered, param_count);
+            break;
+        case STMT_IF:
+            check_post_param_mut_expr(sc, fn, s->if_stmt.cond, used, clobbered, param_count);
+            check_post_param_mut_stmt(sc, fn, s->if_stmt.then_stmt, used, clobbered, param_count);
+            check_post_param_mut_stmt(sc, fn, s->if_stmt.else_stmt, used, clobbered, param_count);
+            break;
+        case STMT_WHILE:
+        case STMT_DO_WHILE:
+            check_post_param_mut_expr(sc, fn, s->loop.cond, used, clobbered, param_count);
+            check_post_param_mut_stmt(sc, fn, s->loop.body, used, clobbered, param_count);
+            break;
+        case STMT_FOR:
+            check_post_param_mut_stmt(sc, fn, s->for_stmt.init, used, clobbered, param_count);
+            check_post_param_mut_expr(sc, fn, s->for_stmt.cond, used, clobbered, param_count);
+            check_post_param_mut_expr(sc, fn, s->for_stmt.post, used, clobbered, param_count);
+            check_post_param_mut_stmt(sc, fn, s->for_stmt.body, used, clobbered, param_count);
+            break;
+        case STMT_SWITCH:
+            check_post_param_mut_expr(sc, fn, s->switch_stmt.cond, used, clobbered, param_count);
+            check_post_param_mut_stmt(sc, fn, s->switch_stmt.body, used, clobbered, param_count);
+            break;
+        case STMT_CASE:
+        case STMT_DEFAULT:
+            check_post_param_mut_stmt(sc, fn, s->case_stmt.body, used, clobbered, param_count);
+            break;
+        case STMT_LABEL:
+            check_post_param_mut_stmt(sc, fn, s->label_stmt.body, used, clobbered, param_count);
+            break;
+        case STMT_GOTO_EXPR:
+            check_post_param_mut_expr(sc, fn, s->goto_expr.target, used, clobbered, param_count);
+            break;
+        case STMT_RETURN:
+            check_post_param_mut_expr(sc, fn, s->ret.value, used, clobbered, param_count);
+            break;
+        default:
+            break;
+    }
+    sc->in_unsafe = su;
+    sc->active_unsafe_id = suid;
 }
 
 static void check_post_param_mut_init(ScContext *sc, const ZeusFunc *fn, const ZeusInit *init,

@@ -412,6 +412,7 @@ static bool inline_analyze_fn(const ZeusIrFunc *callee, uint32_t *out_cost,
                 case IR_ATOMIC_CAS16:
                 case IR_FENCE:
                 case IR_CPUID:
+                case IR_GS_LOAD:
                     mem_flags |= 8u;
                     body_cost += 2u;
                     break;

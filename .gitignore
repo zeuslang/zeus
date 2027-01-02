@@ -4,6 +4,8 @@
 *.o
 *.obj
 *.a
+__pycache__/
+*.pyc
 *.so
 *.dylib
 *.wasm

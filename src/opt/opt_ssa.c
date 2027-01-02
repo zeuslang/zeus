@@ -2784,6 +2784,7 @@ static bool is_side_effecting(ZeusIrOp op) {
         case IR_ATOMIC_CAS16:
         case IR_FENCE:
         case IR_CPUID:
+        case IR_GS_LOAD:
         case IR_DYN_ALLOCA:
         case IR_VA_START:
         case IR_VA_ARG:

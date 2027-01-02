@@ -59,6 +59,13 @@ jobs:
           if [[ -z "${SYSROOT_REF}" ]]; then
             SYSROOT_REF="main"
           fi
+          # Pin sysroot_ref to an exact commit SHA so all matrix jobs bundle the identical sysroot
+          if [[ ! "${SYSROOT_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            RESOLVED_SR="$(git ls-remote https://github.com/zeuslang/zeus_sysroot.git "${SYSROOT_REF}" | awk 'NR==1{print $1}')"
+            if [[ -n "${RESOLVED_SR}" ]]; then
+              SYSROOT_REF="${RESOLVED_SR}"
+            fi
+          fi
           echo "version=${VER}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "publish=${PUBLISH}" >> "${GITHUB_OUTPUT}"
@@ -441,6 +448,21 @@ jobs:
           PRERELEASE: ${{ needs.resolve-version.outputs.prerelease }}
         run: |
           set -euo pipefail
+          # Guard against silently attaching new binaries to a stale git tag pointing at an older commit
+          if TAG_INFO="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" 2>/dev/null)"; then
+            TAG_TYPE="$(printf '%s' "${TAG_INFO}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["type"])')"
+            TAG_OBJ="$(printf '%s' "${TAG_INFO}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')"
+            if [[ "${TAG_TYPE}" == "tag" ]]; then
+              TAG_COMMIT="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${TAG_OBJ}" --jq '.object.sha')"
+            else
+              TAG_COMMIT="${TAG_OBJ}"
+            fi
+            if [[ "${TAG_COMMIT}" != "${GITHUB_SHA}" ]]; then
+              echo "ERROR: tag ${TAG} already points to ${TAG_COMMIT}, which does not match this workflow commit ${GITHUB_SHA}." >&2
+              echo "Move/delete tag ${TAG} or bump the release version so source and binaries stay in sync." >&2
+              exit 1
+            fi
+          fi
           EXTRA_FLAGS=()
           if [[ "${PRERELEASE}" == "true" ]]; then
             EXTRA_FLAGS+=(--prerelease)
@@ -455,6 +477,7 @@ jobs:
             gh release edit "${TAG}" --notes-file release-assets/RELEASE_NOTES.md
           else
             gh release create "${TAG}" "${ASSETS[@]}" \
+              --target "${GITHUB_SHA}" \
               --title "Zeus ${TAG}" \
               --notes-file release-assets/RELEASE_NOTES.md \
               "${EXTRA_FLAGS[@]}"

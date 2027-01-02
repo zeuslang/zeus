@@ -164,7 +164,7 @@ Build outputs are placed under `build/<mode>/`:
 - `build/release/zeus` (`build\release\zeus.exe` on Windows) — standalone CLI compiler, linker, archiver, JIT, bytecode VM, REPL, LSP, DAP, and debugger
 - `build/release/libzeus.a` — full embeddable compiler + W^X JIT + interpreter library
 - `build/release/libzeus_interp.a` — iOS-safe interpreter-only library (zero `MAP_JIT`/`PROT_EXEC`/`dlsym`)
-- `build/release/libzeus_vm.a` — compact bytecode VM runtime archive (`< 250 KiB`)
+- `build/release/libzeus_vm.a` — compact bytecode VM runtime archive (`< 300 KiB` on macOS, `< 360 KiB` on Linux PIC)
 
 #### Self-Hosting Double-Build & Diverse Double-Compiling (DDC)
 

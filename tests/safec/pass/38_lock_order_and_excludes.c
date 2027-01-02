@@ -75,12 +75,28 @@ static void run_spawn(void) {
     spawn_now(bump_c);
 }
 
+/* Forward reference from a static local lock to a file-scope global lock declared later */
+static void static_local_fwd_order(void) {
+    static struct TestLock local_after_late _Acquired_after(lock_late) = { 0 };
+    lock_acq(&local_after_late);
+    lock_rel(&local_after_late);
+}
+
+static struct TestLock lock_late = { 0 };
+
+static void use_lock_late(void) {
+    lock_acq(&lock_late);
+    static_local_fwd_order();
+    lock_rel(&lock_late);
+}
+
 int main(void) {
     int a = declared_direct();
     int b = transitive_chain();
     one_at_a_time();
     ext_caller_excl();
     run_spawn();
+    use_lock_late();
     lock_acq(&lock_a);
     lock_acq(&lock_c);
     int total = a + b + g_sum + g_log;

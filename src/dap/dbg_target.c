@@ -481,7 +481,7 @@ static bool rsp_read_single_reg(DbgTarget *t, int reg_idx, int sz, uint64_t *out
     return true;
 }
 
-static void rsp_parse_stop_reply(DbgTarget *t, const char *rep, DbgStopInfo *out) {
+static void rsp_parse_stop_reply(DbgTarget *t, const char *rep, DbgStopInfo *out, bool from_step) {
     memset(out, 0, sizeof(*out));
     if (rep == NULL || rep[0] == '\0') {
         out->kind = DBG_STOP_ERROR;
@@ -553,6 +553,7 @@ static void rsp_parse_stop_reply(DbgTarget *t, const char *rep, DbgStopInfo *out
         }
         if (sig == 5 && out->kind == DBG_STOP_BREAKPOINT) {
             bool has_active_wp = false;
+            bool exact_wp_match = false;
             uint64_t matched_wp = 0u;
             for (int wi = 0; wi < 4; wi++) {
                 if (t->wps[wi].active) {
@@ -562,14 +563,18 @@ static void rsp_parse_stop_reply(DbgTarget *t, const char *rep, DbgStopInfo *out
                         medata1 >= t->wps[wi].addr &&
                         medata1 < t->wps[wi].addr + t->wps[wi].size) {
                         matched_wp = t->wps[wi].addr;
+                        exact_wp_match = true;
                     }
                 }
             }
             /* Apple x86_64 debugserver reports DR0-DR3 hardware watchpoints as
              * EXC_BREAKPOINT (metype=6) + EXC_I386_SGL (medata[0]=1) without
-             * a 'watch:' or 'reason:watchpoint' key. */
+             * a 'watch:' or 'reason:watchpoint' key. Single-stepping (TF) emits
+             * the same EXC_I386_SGL stop, so only classify as watchpoint during
+             * single-step when description or medata[1] explicitly matches a watchpoint. */
             if (desc_is_wp ||
-                (has_active_wp && metype == 6u && medata_cnt >= 1 && medata0 == 1u)) {
+                (has_active_wp && metype == 6u && medata_cnt >= 1 && medata0 == 1u &&
+                 (!from_step || exact_wp_match))) {
                 out->kind = DBG_STOP_WATCHPOINT;
                 if (out->wp_addr == 0u) {
                     out->wp_addr = (medata_cnt >= 2 && medata1 != 0u) ? medata1 : matched_wp;
@@ -614,7 +619,7 @@ static bool rsp_handshake(DbgTarget *t) {
     /* Query initial stop status / current thread */
     if (rsp_xfer(t, "?", &rep)) {
         DbgStopInfo st;
-        rsp_parse_stop_reply(t, rep, &st);
+        rsp_parse_stop_reply(t, rep, &st, false);
         free(rep);
     }
     t->alive = true;
@@ -2014,10 +2019,13 @@ bool dbg_target_clear_hw_wp(DbgTarget *t, uint64_t addr, size_t size) {
         char *rep = NULL;
         bool ok = rsp_xfer(t, req, &rep) && rep != NULL && strcmp(rep, "OK") == 0;
         free(rep);
-        for (int wi = 0; wi < 4; wi++) {
-            if (t->wps[wi].active && t->wps[wi].addr == addr) {
-                t->wps[wi].active = false;
-                break;
+        if (ok) {
+            for (int wi = 0; wi < 4; wi++) {
+                if (t->wps[wi].active && t->wps[wi].addr == addr &&
+                    (size == 0u || t->wps[wi].size == sz)) {
+                    t->wps[wi].active = false;
+                    break;
+                }
             }
         }
         return ok;
@@ -2177,7 +2185,7 @@ bool dbg_target_single_step(DbgTarget *t, DbgStopInfo *out_stop) {
             out_stop->kind = DBG_STOP_ERROR;
             return false;
         }
-        rsp_parse_stop_reply(t, rep, out_stop);
+        rsp_parse_stop_reply(t, rep, out_stop, true);
         if (out_stop->tid != 0u && t->alive) {
             (void)dbg_target_select_thread(t, out_stop->tid);
         }
@@ -2311,7 +2319,7 @@ bool dbg_target_continue(DbgTarget *t, DbgStopInfo *out_stop) {
             out_stop->kind = DBG_STOP_ERROR;
             return false;
         }
-        rsp_parse_stop_reply(t, rep, out_stop);
+        rsp_parse_stop_reply(t, rep, out_stop, false);
         if (out_stop->tid != 0u && t->alive) {
             (void)dbg_target_select_thread(t, out_stop->tid);
         }

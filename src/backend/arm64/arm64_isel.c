@@ -279,6 +279,15 @@ bool zeus_a64_emit_inst_copy_select(Arm64FnGen *g, uint32_t b, uint32_t cur) {
                     break;
                 }
 
+                case IR_GS_LOAD: {
+                    uint32_t rd = get_gp_dst(g, cur, ARM64_X9);
+                    if (!emit32(obj, arm64_movz(true, rd, 0u, 0u)) ||
+                        !emit_store_val(g, cur, rd)) {
+                        return false;
+                    }
+                    break;
+                }
+
                 case IR_DYN_ALLOCA: {
                     uint32_t rd = get_gp_dst(g, cur, ARM64_X9);
                     if (!zeus_a64_emit_load_val(g, ins->a, ARM64_X16) ||

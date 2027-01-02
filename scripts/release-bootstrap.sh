@@ -88,6 +88,10 @@ TARGET_FLAGS=()
 if [[ -n "${ZEUS_TARGET}" ]]; then
     TARGET_FLAGS+=("--target=${ZEUS_TARGET}")
 fi
+if [[ "${TARGET_NAME}" == linux-* ]]; then
+    # Build PIC objects on Linux so shipped libzeus*.a archives link cleanly into shared objects (.so)
+    TARGET_FLAGS+=(-fPIC)
+fi
 if [[ -n "${CROSS_SYSINC}" ]]; then
     # shellcheck disable=SC2206
     TARGET_FLAGS+=(${CROSS_SYSINC})

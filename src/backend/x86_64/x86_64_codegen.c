@@ -209,6 +209,12 @@ static bool emit_x64_function(const ZeusIrFunc *fn, const ZeusTarget *target,
 
     X64FnGen g;
     memset(&g, 0, sizeof(g));
+    uint32_t stk_ids_buf[32];
+    uint32_t stk_idx_buf[32];
+    uint32_t *stk_ids = stk_ids_buf;
+    uint32_t *stk_idx = stk_idx_buf;
+    uint32_t stk_cap = 32u;
+    uint32_t stk_cnt = 0u;
     g.fn = fn;
     g.target = target;
     g.opt_level = opt_level;
@@ -821,9 +827,14 @@ static bool emit_x64_function(const ZeusIrFunc *fn, const ZeusTarget *target,
     uint32_t gp2xmm_ids[16];
     uint8_t gp2xmm_src[16];
     uint32_t gp2xmm_cnt = 0u;
-    uint32_t stk_ids[32];
-    uint32_t stk_idx[32];
-    uint32_t stk_cnt = 0u;
+    if (fn->param_count > 32u) {
+        stk_ids = (uint32_t *)malloc(fn->param_count * sizeof(uint32_t));
+        stk_idx = (uint32_t *)malloc(fn->param_count * sizeof(uint32_t));
+        if (stk_ids == NULL || stk_idx == NULL) {
+            goto fail;
+        }
+        stk_cap = fn->param_count;
+    }
 
     /* Phase 1: aggregate params and stack-spilled register-incoming scalar params */
     for (uint32_t cur = fn->blocks[0].first_inst; cur != ZEUS_IR_NONE;
@@ -867,23 +878,10 @@ static bool emit_x64_function(const ZeusIrFunc *fn, const ZeusTarget *target,
                     if (!zeus_x64_store_val_fp(&g, cur, pl->is_f64, pl->reg[0])) { goto fail; }
                 }
             } else {
-                if (stk_cnt < 32u) {
+                if (stk_cnt < stk_cap) {
                     stk_ids[stk_cnt] = cur;
                     stk_idx[stk_cnt] = idx;
                     stk_cnt++;
-                } else {
-                    int32_t coff = 16 + (int32_t)pl->stack_off;
-                    if (zeus_ir_type_is_float((ZeusIrType)ins->type)) {
-                        if (!x64_load_fp(b, pl->is_f64, X64_XMM0, X64_RBP, coff) ||
-                            !zeus_x64_store_val_fp(&g, cur, pl->is_f64, X64_XMM0)) {
-                            goto fail;
-                        }
-                    } else {
-                        if (!x64_load_mem(b, 8u, false, X64_RAX, X64_RBP, coff) ||
-                            !zeus_x64_store_val_gp(&g, cur, X64_RAX)) {
-                            goto fail;
-                        }
-                    }
                 }
             }
         } else {
@@ -1244,6 +1242,8 @@ fail:
     free(g.alloca_off);
     free(g.bb_off);
     free(g.fixes);
+    if (stk_ids != stk_ids_buf) { free(stk_ids); }
+    if (stk_idx != stk_idx_buf) { free(stk_idx); }
     free(param_locs);
     return ok;
 }

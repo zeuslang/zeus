@@ -99,6 +99,52 @@ if ($LASTEXITCODE -ne 0 -or $dllOut -ne "pe_link_dll=42") {
 }
 Write-Host "[test-win] OK: built-in pe_link PE32+ .exe and .dll/.lib passed"
 
+$isWinX64 = ($env:PROCESSOR_ARCHITECTURE -notmatch "ARM64")
+if ($isWinX64) {
+    $winIntrC = Join-Path $OutDir "pe/win_intr.c"
+    @'
+#include <intrin.h>
+#include <stdint.h>
+#include <stdio.h>
+int main(void) {
+    unsigned char b[8] = {0};
+    unsigned short w[4] = {0};
+    unsigned long d[4] = {0};
+    unsigned long long q[4] = {0};
+    __stosb(b, 0x5Au, 8);
+    __stosw(w, 0x1234u, 4);
+    __stosd(d, 0xDEADBEEFul, 4);
+    __stosq(q, 0x0123456789ABCDEFull, 4);
+    for (int i = 0; i < 8; i++) if (b[i] != 0x5Au) return 1;
+    for (int i = 0; i < 4; i++) if (w[i] != 0x1234u) return 2;
+    for (int i = 0; i < 4; i++) if (d[i] != 0xDEADBEEFul) return 3;
+    for (int i = 0; i < 4; i++) if (q[i] != 0x0123456789ABCDEFull) return 4;
+    /* On Win64 x86_64, gs:[0x30] holds TEB.Self (non-null pointer whose [0x30] points to itself) */
+    unsigned long long teb = __readgsqword(0x30ul);
+    unsigned long teb_lo = __readgsdword(0x30ul);
+    unsigned short teb_w = __readgsword(0x30ul);
+    unsigned char teb_b = __readgsbyte(0x30ul);
+    if (teb == 0ull) return 5;
+    if ((unsigned long)(teb & 0xFFFFFFFFull) != teb_lo) return 6;
+    if ((unsigned short)(teb & 0xFFFFull) != teb_w) return 7;
+    if ((unsigned char)(teb & 0xFFull) != teb_b) return 8;
+    if (*(unsigned long long *)(uintptr_t)(teb + 0x30ull) != teb) return 9;
+    puts("win64_intr=ok");
+    return 0;
+}
+'@ | Set-Content -Path $winIntrC -Encoding ASCII
+    foreach ($opt in @("-O0", "-O2")) {
+        $winIntrExe = Join-Path $OutDir "pe/win_intr_$($opt.Substring(1)).exe"
+        & $ZeusExe $opt --verify-ir $winIntrC -o $winIntrExe
+        if ($LASTEXITCODE -ne 0) { throw "win64 intrinsics compile ($opt) failed" }
+        $wiOut = (& $winIntrExe) -join "`n"
+        if ($LASTEXITCODE -ne 0 -or $wiOut -ne "win64_intr=ok") {
+            throw "win64 intrinsics ($opt) failed: rc=$LASTEXITCODE out=$wiOut"
+        }
+    }
+    Write-Host "[test-win] OK: x86_64 __stos{b,w,d,q} & __readgs{byte,word,dword,qword} (real TEB) passed"
+}
+
 Write-Host "[test-win] 2/6 Running corpus differential suite (-O0/-O1/-O2 JIT + COFF AOT + -run-interp vs clang)..."
 $corpus = Get-ChildItem (Join-Path $Root "tests/corpus/*.c") | Sort-Object Name
 $passed = 0
@@ -106,11 +152,11 @@ foreach ($f in $corpus) {
     $base = $f.BaseName
     $refExe = Join-Path $OutDir "diff/${base}_clang.exe"
     # On Windows, MinGW clang diverges from MSVC Win64 ABI on:
-    # - 21_long_double_abi & 47_c11_n1570_audit: x86_64 MinGW clang uses 16-byte x87 long double while Zeus uses MSVC 8-byte long double.
+    # - 21_long_double_abi & 47_c11_n1570_audit: x86_64 MinGW clang uses 16-byte x87 long double while Zeus uses MSVC 8-byte long double (on ARM64 both use 8-byte double).
     # - 51_phase5_atomics_asm: x86_64 llvm-mingw clang crashes on non-power-of-two/32B _Atomic structs without -mcx16/libatomic.
     # - 54_packed_attr: MinGW clang -mno-ms-bitfields uses GNU packed bitfields while Zeus uses MSVC packed bitfields.
     # Still verify these tests for exit-0 and strict -O0/-O1/-O2 AOT == JIT == interp self-consistency.
-    $selfConsistentOnly = ($base -eq "21_long_double_abi") -or ($base -eq "47_c11_n1570_audit") -or ($base -eq "51_phase5_atomics_asm") -or ($base -eq "54_packed_attr")
+    $selfConsistentOnly = ($isWinX64 -and (($base -eq "21_long_double_abi") -or ($base -eq "47_c11_n1570_audit") -or ($base -eq "51_phase5_atomics_asm"))) -or ($base -eq "54_packed_attr")
     $refOut = ""
     if (-not $selfConsistentOnly) {
         & $CcBin -std=c11 -w -ffp-contract=off -O1 "-Wl,--stack,8388608" $f.FullName -o $refExe

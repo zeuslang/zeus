@@ -96,6 +96,7 @@ const char *zeus_ir_op_name(ZeusIrOp op) {
         case IR_ATOMIC_CAS16: return "atomic_cas16";
         case IR_FENCE: return "fence";
         case IR_CPUID: return "cpuid";
+        case IR_GS_LOAD: return "gs_load";
         case IR_DYN_ALLOCA: return "dyn_alloca";
         case IR_VA_START: return "va_start";
         case IR_VA_ARG: return "va_arg";
@@ -353,6 +354,9 @@ void zeus_ir_dump_func(const ZeusIrFunc *fn, FILE *out) {
                     break;
                 case IR_CPUID:
                     fprintf(out, " out=[%%%u], eax=%%%u, ecx=%%%u", ins->a, ins->b, ins->c);
+                    break;
+                case IR_GS_LOAD:
+                    fprintf(out, " gs:[%%%u]", ins->a);
                     break;
                 case IR_DYN_ALLOCA:
                     fprintf(out, " %%%u", ins->a);

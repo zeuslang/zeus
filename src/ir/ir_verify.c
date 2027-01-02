@@ -895,6 +895,16 @@ bool zeus_ir_verify_func(const ZeusIrFunc *fn, ZeusDiagList *diags) {
                             ok = false;
                         }
                         break;
+                    case IR_GS_LOAD:
+                        if (!verify_val(fn, ins->a, diags, "gs_load off") ||
+                            !zeus_ir_type_is_int((ZeusIrType)ins->type) ||
+                            !zeus_ir_type_is_int((ZeusIrType)fn->insts[ins->a].type)) {
+                            zeus_diag_emitf(diags, ZEUS_DIAG_ERROR, loc,
+                                           "IR verify error in '%s': gs_load %%%u invalid",
+                                           fn->name.ptr, cur);
+                            ok = false;
+                        }
+                        break;
                     case IR_TLS_ADDR:
                         if (ins->type != IR_PTR || ins->sym.ptr == NULL) {
                             zeus_diag_emitf(diags, ZEUS_DIAG_ERROR, loc,
@@ -1347,7 +1357,7 @@ bool zeus_ir_verify_func(const ZeusIrFunc *fn, ZeusDiagList *diags) {
                        op == IR_FNEG || op == IR_SEXT || op == IR_ZEXT || op == IR_TRUNC ||
                        op == IR_FEXT || op == IR_FTRUNC || op == IR_SITOFP || op == IR_UITOFP ||
                        op == IR_FPTOSI || op == IR_FPTOUI || op == IR_PTRTOINT || op == IR_INTTOPTR ||
-                       op == IR_COPY || op == IR_ATOMIC_LOAD || op == IR_DYN_ALLOCA ||
+                       op == IR_COPY || op == IR_ATOMIC_LOAD || op == IR_GS_LOAD || op == IR_DYN_ALLOCA ||
                        op == IR_VA_START || op == IR_VA_ARG || op == IR_VSPLAT || op == IR_VLOAD ||
                        op == IR_VMOVMASK || op == IR_VSADDLP ||
                        op == IR_VBITCAST || op == IR_VSHIFT ||

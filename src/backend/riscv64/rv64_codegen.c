@@ -3213,6 +3213,12 @@ retry_emit:
                     break;
                 }
 
+                case IR_GS_LOAD: {
+                    uint32_t dst = (g.val_reg[cur] >= 0) ? (uint32_t)g.val_reg[cur] : RV64_T0;
+                    ok = zeus_rv64_emit_li(b, dst, 0u) && rv_store_gp(&g, cur, dst);
+                    break;
+                }
+
                 case IR_ATOMIC_LOAD: {
                     uint32_t dst = (g.val_reg[cur] >= 0) ? (uint32_t)g.val_reg[cur] : RV64_T0;
                     uint32_t ptr = rv_get_gp(&g, ins->a, RV64_T1, &ok);

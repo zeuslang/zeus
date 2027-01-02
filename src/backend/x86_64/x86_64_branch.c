@@ -586,6 +586,7 @@ bool zeus_x64_emit_inst_full(X64FnGen *g, uint32_t cur, uint32_t bi,
         case IR_ATOMIC_RMW:
         case IR_FENCE:
         case IR_CPUID:
+        case IR_GS_LOAD:
         case IR_DYN_ALLOCA:
         case IR_SELECT:
             return zeus_x64_emit_inst_atomic_sel(g, cur);

@@ -1105,6 +1105,21 @@ bool zeus_x64_emit_inst_atomic_sel(X64FnGen *g, uint32_t cur) {
             break;
         }
 
+        case IR_GS_LOAD: {
+            uint32_t nb = zeus_ir_type_bits((ZeusIrType)ins->type, g->target) / 8u;
+            if (nb == 0u) { nb = 1u; }
+            if (!zeus_x64_load_val_gp(g, ins->a, X64_R10)) { return false; }
+            if (fn->insts[ins->a].type != IR_I64) {
+                /* Zero-extend 32-bit offset in R10D -> R10 before addressing gs:[r10] */
+                if (!x64_mov_rr(b, false, X64_R10, X64_R10)) { return false; }
+            }
+            if (!x64_load_gs_mem(b, nb, X64_RAX, X64_R10) ||
+                !zeus_x64_store_val_gp(g, cur, X64_RAX)) {
+                return false;
+            }
+            break;
+        }
+
         case IR_DYN_ALLOCA: {
             if (!zeus_x64_load_val_gp(g, ins->a, X64_RAX) ||
                 !x64_add_ri32(b, true, X64_RAX, 15) ||

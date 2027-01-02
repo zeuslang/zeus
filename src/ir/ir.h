@@ -141,6 +141,7 @@ typedef enum ZeusIrOp {
     IR_ATOMIC_CAS16,
     IR_FENCE,
     IR_CPUID,
+    IR_GS_LOAD,
     IR_DYN_ALLOCA,
     IR_VA_START,
     IR_VA_ARG,
@@ -397,7 +398,7 @@ static inline bool zeus_ir_op_is_atomic(ZeusIrOp op) {
     return op == IR_CAS || op == IR_ATOMIC_LOAD || op == IR_ATOMIC_STORE ||
            op == IR_ATOMIC_RMW || op == IR_ATOMIC_LOAD16 ||
            op == IR_ATOMIC_STORE16 || op == IR_ATOMIC_CAS16 || op == IR_FENCE ||
-           op == IR_CPUID;
+           op == IR_CPUID || op == IR_GS_LOAD;
 }
 
 static inline bool zeus_ir_op_is_sym_addr(ZeusIrOp op) {

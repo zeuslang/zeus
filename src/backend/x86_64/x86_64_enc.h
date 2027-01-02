@@ -70,6 +70,7 @@
 #define x64_mov_fs_zero zeus_x64_mov_fs_zero
 #define x64_mov_gp_to_xmm zeus_x64_mov_gp_to_xmm
 #define x64_mov_gs_off32 zeus_x64_mov_gs_off32
+#define x64_load_gs_mem zeus_x64_load_gs_mem
 #define x64_mov_ri32 zeus_x64_mov_ri32
 #define x64_mov_ri64 zeus_x64_mov_ri64
 #define x64_mov_rip_load zeus_x64_mov_rip_load
@@ -340,6 +341,7 @@ bool x64_mov_rip_load32(ZeusBuf *b, uint32_t dst, int32_t disp32, size_t *out_di
 bool x64_call_mem_indirect(ZeusBuf *b, uint32_t base_reg);
 bool x64_mov_fs_zero(ZeusBuf *b, uint32_t dst);
 bool x64_mov_gs_off32(ZeusBuf *b, uint32_t dst, uint32_t off32);
+bool x64_load_gs_mem(ZeusBuf *b, uint32_t bytes, uint32_t dst, uint32_t base);
 bool x64_lea_disp32(ZeusBuf *b, uint32_t dst, uint32_t base, int32_t disp32, size_t *out_disp_off);
 
 /* Memory load/store (bytes: 1, 2, 4, 8) */

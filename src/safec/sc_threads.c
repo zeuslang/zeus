@@ -301,17 +301,40 @@ static bool lock_is_builtin_release(const char *cname) {
            strcmp(cname, "os_unfair_lock_unlock") == 0;
 }
 
+static bool lock_is_thread_spawn(const ZeusFunc *cf) {
+    if (cf == NULL || cf->name.ptr == NULL) { return false; }
+    const char *n = cf->name.ptr;
+    return strcmp(n, "pthread_create") == 0 || strcmp(n, "thrd_create") == 0;
+}
+
 static bool lock_calls_at_once(const ZeusFunc *cf) {
     if (cf == NULL) { return false; }
-    return (cf->safec != NULL && cf->safec->is_unsafe) || sc_func_is_system_or_legacy(cf);
+    if (cf->safec != NULL && (cf->safec->is_unsafe || cf->safec->has_callback)) {
+        return true;
+    }
+    if (sc_func_is_system_or_legacy(cf) && cf->name.ptr != NULL) {
+        const char *n = cf->name.ptr;
+        return strcmp(n, "qsort") == 0 || strcmp(n, "qsort_r") == 0 ||
+               strcmp(n, "qsort_s") == 0 || strcmp(n, "bsearch") == 0 ||
+               strcmp(n, "bsearch_s") == 0 || strcmp(n, "lfind") == 0 ||
+               strcmp(n, "lsearch") == 0 || strcmp(n, "twalk") == 0 ||
+               strcmp(n, "tdestroy") == 0 || strcmp(n, "ftw") == 0 ||
+               strcmp(n, "nftw") == 0;
+    }
+    return false;
+}
+
+static int32_t lock_order_find_idx(const LockOrder *lo, const ZeusGlobal *g) {
+    if (lo == NULL || g == NULL) { return -1; }
+    for (uint32_t i = 0u; i < lo->node_count; i++) {
+        if (lo->nodes[i].lock == g) { return (int32_t)i; }
+    }
+    return -1;
 }
 
 static LockOrderNode *lock_order_find_node(const LockOrder *lo, const ZeusGlobal *g) {
-    if (lo == NULL || g == NULL) { return NULL; }
-    for (uint32_t i = 0u; i < lo->node_count; i++) {
-        if (lo->nodes[i].lock == g) { return &lo->nodes[i]; }
-    }
-    return NULL;
+    int32_t idx = lock_order_find_idx(lo, g);
+    return (idx >= 0) ? &lo->nodes[(uint32_t)idx] : NULL;
 }
 
 static LockOrderNode *lock_order_get_node(LockOrder *lo, const ZeusGlobal *g) {
@@ -335,29 +358,46 @@ static LockOrderNode *lock_order_get_node(LockOrder *lo, const ZeusGlobal *g) {
 
 static bool lock_order_comes_before(const LockOrder *lo, const ZeusGlobal *a, const ZeusGlobal *b) {
     if (lo == NULL || a == NULL || b == NULL || lo->node_count == 0u) { return false; }
-    const ZeusGlobal *seen[128];
-    const ZeusGlobal *work[128];
-    uint32_t seen_cnt = 0u;
+    int32_t start_idx = lock_order_find_idx(lo, a);
+    if (start_idx < 0) { return false; }
+
+    uint32_t n = lo->node_count;
+    uint8_t seen_buf[128];
+    uint32_t work_buf[128];
+    uint8_t *seen = (n <= 128u) ? seen_buf : (uint8_t *)calloc(n, sizeof(uint8_t));
+    uint32_t *work = (n <= 128u) ? work_buf : (uint32_t *)malloc(n * sizeof(uint32_t));
+    if (seen == NULL || work == NULL) {
+        if (seen != seen_buf) { free(seen); }
+        if (work != work_buf) { free(work); }
+        return false;
+    }
+    if (n <= 128u) {
+        memset(seen_buf, 0, n);
+    }
+
     uint32_t work_cnt = 0u;
-    work[work_cnt++] = a;
+    work[work_cnt++] = (uint32_t)start_idx;
+    bool found = false;
     while (work_cnt > 0u) {
-        const ZeusGlobal *cur = work[--work_cnt];
-        const LockOrderNode *nd = lock_order_find_node(lo, cur);
-        if (nd == NULL) { continue; }
+        uint32_t cur_idx = work[--work_cnt];
+        const LockOrderNode *nd = &lo->nodes[cur_idx];
         for (uint32_t i = 0u; i < nd->after.count; i++) {
             const ZeusGlobal *nxt = nd->after.items[i];
-            if (nxt == b) { return true; }
-            bool already = false;
-            for (uint32_t si = 0u; si < seen_cnt; si++) {
-                if (seen[si] == nxt) { already = true; break; }
+            if (nxt == b) {
+                found = true;
+                break;
             }
-            if (!already && seen_cnt < 128u && work_cnt < 128u) {
-                seen[seen_cnt++] = nxt;
-                work[work_cnt++] = nxt;
+            int32_t nxt_idx = lock_order_find_idx(lo, nxt);
+            if (nxt_idx >= 0 && !seen[(uint32_t)nxt_idx]) {
+                seen[(uint32_t)nxt_idx] = 1u;
+                work[work_cnt++] = (uint32_t)nxt_idx;
             }
         }
+        if (found) { break; }
     }
-    return false;
+    if (seen != seen_buf) { free(seen); }
+    if (work != work_buf) { free(work); }
+    return found;
 }
 
 static void lock_body_add_call(ZeusArena *arena, LockFuncBody *b, const ZeusFunc *cf) {
@@ -447,10 +487,13 @@ static void lock_walk_expr(ZeusArena *arena, const ZeusFunc *cur_fn, LockFuncBod
                     }
                 }
                 bool at_once = lock_calls_at_once(cf);
+                bool is_spawn = lock_is_thread_spawn(cf);
                 for (uint32_t i = 0u; i < e->call.arg_count; i++) {
-                    const ZeusFunc *af = at_once ? unwrap_func_ref(e->call.args[i]) : NULL;
+                    const ZeusFunc *af = (at_once || is_spawn) ? unwrap_func_ref(e->call.args[i]) : NULL;
                     if (af != NULL) {
-                        lock_body_add_call(arena, b, af);
+                        if (at_once) {
+                            lock_body_add_call(arena, b, af);
+                        }
                     } else {
                         lock_walk_expr(arena, cur_fn, b, e->call.args[i], in_unsafe, unsafe_id);
                     }
@@ -751,7 +794,7 @@ static void lock_order_init(LockOrder *lo, ScContext *sc) {
         for (const ZeusSafeCExprItem *it = g->safec->acquired_before_locks;
              it != NULL; it = it->next) {
             const ZeusGlobal *m = (!g->is_tls) ? named_global_lock(it->expr) : NULL;
-            if (m == NULL) {
+            if (m == NULL || !sc_type_is_capability(g->type) || !sc_type_is_capability(m->type)) {
                 (void)sc_error(sc, 53u, it->loc.line != 0u ? it->loc : g->loc, false,
                                "the order of locks is declared only between global locks, by name",
                                "use _Acquired_before(other_global_lock) on a global mutex");
@@ -765,7 +808,7 @@ static void lock_order_init(LockOrder *lo, ScContext *sc) {
         for (const ZeusSafeCExprItem *it = g->safec->acquired_after_locks;
              it != NULL; it = it->next) {
             const ZeusGlobal *m = (!g->is_tls) ? named_global_lock(it->expr) : NULL;
-            if (m == NULL) {
+            if (m == NULL || !sc_type_is_capability(g->type) || !sc_type_is_capability(m->type)) {
                 (void)sc_error(sc, 53u, it->loc.line != 0u ? it->loc : g->loc, false,
                                "the order of locks is declared only between global locks, by name",
                                "use _Acquired_after(other_global_lock) on a global mutex");
@@ -2408,20 +2451,22 @@ static void thread_transfer_expr(const ThreadCtx *tc, LockBlockState *st, const 
                         }
                     }
                 }
-                for (uint32_t ai = 0u; ai < e->call.arg_count; ai++) {
-                    const ZeusFunc *af = unwrap_func_ref(e->call.args[ai]);
-                    if (af == NULL) { continue; }
-                    const GlobalLockSet *atakes = lock_order_takes(tc->lock_order, af);
-                    bool af_has_acq = (af->safec != NULL && af->safec->acquires_locks != NULL);
-                    if (((atakes != NULL && atakes->count > 0u) || af_has_acq) &&
-                        cf->safec != NULL && cf->safec->is_unsafe) {
-                        sc_mark_unsafe_used(tc->sc, cf->safec->unsafe_region_id);
-                    }
-                    if (atakes == NULL) { continue; }
-                    for (uint32_t ti = 0u; ti < atakes->count; ti++) {
-                        if (!check_lock_order_global(tc, st, atakes->items[ti], e->loc,
-                                                     af->name.ptr != NULL ? af->name.ptr : "")) {
-                            break;
+                if (lock_calls_at_once(cf)) {
+                    for (uint32_t ai = 0u; ai < e->call.arg_count; ai++) {
+                        const ZeusFunc *af = unwrap_func_ref(e->call.args[ai]);
+                        if (af == NULL) { continue; }
+                        const GlobalLockSet *atakes = lock_order_takes(tc->lock_order, af);
+                        bool af_has_acq = (af->safec != NULL && af->safec->acquires_locks != NULL);
+                        if (((atakes != NULL && atakes->count > 0u) || af_has_acq) &&
+                            cf->safec != NULL && cf->safec->is_unsafe) {
+                            sc_mark_unsafe_used(tc->sc, cf->safec->unsafe_region_id);
+                        }
+                        if (atakes == NULL) { continue; }
+                        for (uint32_t ti = 0u; ti < atakes->count; ti++) {
+                            if (!check_lock_order_global(tc, st, atakes->items[ti], e->loc,
+                                                         af->name.ptr != NULL ? af->name.ptr : "")) {
+                                break;
+                            }
                         }
                     }
                 }

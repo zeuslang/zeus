@@ -251,6 +251,12 @@ bool x64_mov_gs_off32(ZeusBuf *b, uint32_t dst, uint32_t off32) {
            zeus_buf_push_le32(b, off32);
 }
 
+bool x64_load_gs_mem(ZeusBuf *b, uint32_t bytes, uint32_t dst, uint32_t base) {
+    /* 65 [REX] (0F B6 / 0F B7 / 8B) [base] : zero-extending GS-segment load */
+    return zeus_buf_push_u8(b, 0x65u) &&
+           x64_load_mem(b, bytes, false, dst, base, 0);
+}
+
 bool x64_lea_disp32(ZeusBuf *b, uint32_t dst, uint32_t base, int32_t disp32, size_t *out_disp_off) {
     /* Force 32-bit disp ModRM (mod=10) so relocations always have a 4-byte disp32 slot! */
     if (!emit_rex(b, true, dst >= 8u, false, base >= 8u, false) ||
